@@ -49,34 +49,69 @@ def test_directory_hard_link_lists_the_same_files_in_both_snapshots():
 
 
 def test_reads_a_resource_fork_over_64_kib():
+    dates = []
     with fixture_image() as image:
         for snapshot in hfs_snapshots(image):
+            dates.append(snapshot.date)
             fork = snapshot.read_fork(snapshot.volumes['HD'] / 'dir/bigrsrc')
             assert len(fork) == 200 * 1024
             key = f'Backups.backupdb/Host/{snapshot.date}/HD/dir/bigrsrc/..namedfork/rsrc'
             assert digest(fork) == EXPECTED[BUNDLE][key]
+    assert dates == [NEWER, OLDER]
 
 
 def test_file_without_resource_fork_has_an_empty_one():
+    dates = []
     with fixture_image() as image:
         for snapshot in hfs_snapshots(image):
+            dates.append(snapshot.date)
             assert snapshot.read_fork(snapshot.volumes['HD'] / 'dir/inside.txt') == b''
             with pytest.raises(FileNotFoundError):
                 snapshot.read_fork(snapshot.volumes['HD'] / 'dir/absent')
+    assert dates == [NEWER, OLDER]
+
+
+@pytest.mark.parametrize('name', ['small.txt', 'inline.txt', 'big.txt'])
+def test_compression_storage_is_not_a_resource_fork(name):
+    dates = []
+    with fixture_image() as image:
+        for snapshot in hfs_snapshots(image):
+            dates.append(snapshot.date)
+            assert snapshot.read_fork(snapshot.volumes['HD'].parents[3] / 'comp/ditto' / name) == b''
+    assert dates == [NEWER, OLDER]
+
+
+@pytest.mark.parametrize('name', ['HD/dir', 'Latest'])
+def test_directories_and_symlinks_have_no_resource_fork(name):
+    dates = []
+    with fixture_image() as image:
+        for snapshot in hfs_snapshots(image):
+            dates.append(snapshot.date)
+            machine = snapshot.volumes['HD'].parents[1]
+            path = machine / name if name == 'Latest' else machine / snapshot.date / name
+            assert path.is_symlink() if name == 'Latest' else path.is_dir()
+            assert snapshot.read_fork(path) == b''
+    assert dates == [NEWER, OLDER]
 
 
 def test_reads_an_inline_lzvn_file():
+    dates = []
     with fixture_image() as image:
         for snapshot in hfs_snapshots(image):
+            dates.append(snapshot.date)
             root = snapshot.volumes['HD'].parents[3]
             assert digest((root / 'comp/ditto/inline.txt').read_bytes()) == EXPECTED[BUNDLE]['comp/ditto/inline.txt']
+    assert dates == [NEWER, OLDER]
 
 
 def test_case_sensitive_volume():
+    dates = []
     for snapshot in hfs_snapshots(FIXTURES / 'case-sensitive.dmg'):
+        dates.append(snapshot.date)
         assert snapshot.case_sensitive
         assert (snapshot.volumes['HD'] / 'name').read_bytes() == b'lower\n'
         assert (snapshot.volumes['HD'] / 'Name').read_bytes() == b'upper\n'
+    assert dates == [OLDER]
 
 
 @pytest.mark.parametrize('read', [lambda image: next(hfs_snapshots(image)), hfs_snapshot_ids])

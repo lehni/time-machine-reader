@@ -1,5 +1,7 @@
 """Read the backup snapshots of a partition through the FUSE file system that understands it."""
 
+import os
+import stat
 import subprocess
 import tempfile
 from collections.abc import Callable, Iterator
@@ -78,9 +80,14 @@ def _snapshot_folders(root):
 
 
 def _read_hfs_fork(path):
+    # hfsfuse makes `..rsrc` a directory for anything but a regular file
+    if not stat.S_ISREG(path.lstat().st_mode):
+        return b''
+    # the fork of a compressed file only stores its content
+    if 'user.com.apple.decmpfs' in os.listxattr(path, follow_symlinks=False):
+        return b''
     try:
         return Path(f'{path}..rsrc').read_bytes()
     except FileNotFoundError:
-        # hfsfuse has no such file for an empty fork; raises if the file itself is missing
-        path.lstat()
+        # hfsfuse has no such file for an empty fork
         return b''
