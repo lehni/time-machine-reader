@@ -7,6 +7,7 @@
     "Backups.backupdb/Host/2026-02-01-000000/HD/dir/bigrsrc": "f9d0e016df994817bb7361c9850f3b938985629bf2022b1bd0ead41151d4b3d3",
     "Backups.backupdb/Host/2026-02-01-000000/HD/dir/bigrsrc/..namedfork/rsrc": "e58646977c84fd6ed6cdc94bf9a8790a56b537e3ba332703f8889b572451d306",
     "Backups.backupdb/Host/2026-02-01-000000/HD/dir/inside.txt": "db7d1a59cd7f0d63ca0d1eb7fe0578998541bade148734625b7ccb2e2f870a3f",
+    "Backups.backupdb/Host/2026-03-01-000000.inProgress/HD/partial.txt": "2d0ffd0d61facda134ae7325f59317526607541e74443c1a45c224fb36bb2525",
     "comp/ditto/big.txt": "4557596b38a38b629f0be32abd10c2dd0d148539f66ed0ae9bdff2a8b7a28def",
     "comp/ditto/inline.txt": "b7d6617f26290c272ff0c085dc49e9cb71dd8dae506baf12fa6d1c0183c2ae8a",
     "comp/ditto/small.txt": "1ebd990e370e0cb9046e483c773a16ccfcddf5ef7e97cf99ce9d1d9e804faf2f",
@@ -29,6 +30,7 @@
     "Backups.backupdb/Host/2026-02-01-000000/HD/dir/bigrsrc": "f9d0e016df994817bb7361c9850f3b938985629bf2022b1bd0ead41151d4b3d3",
     "Backups.backupdb/Host/2026-02-01-000000/HD/dir/bigrsrc/..namedfork/rsrc": "e58646977c84fd6ed6cdc94bf9a8790a56b537e3ba332703f8889b572451d306",
     "Backups.backupdb/Host/2026-02-01-000000/HD/dir/inside.txt": "db7d1a59cd7f0d63ca0d1eb7fe0578998541bade148734625b7ccb2e2f870a3f",
+    "Backups.backupdb/Host/2026-03-01-000000.inProgress/HD/partial.txt": "2d0ffd0d61facda134ae7325f59317526607541e74443c1a45c224fb36bb2525",
     "comp/ditto/big.txt": "4557596b38a38b629f0be32abd10c2dd0d148539f66ed0ae9bdff2a8b7a28def",
     "comp/ditto/inline.txt": "b7d6617f26290c272ff0c085dc49e9cb71dd8dae506baf12fa6d1c0183c2ae8a",
     "comp/ditto/small.txt": "1ebd990e370e0cb9046e483c773a16ccfcddf5ef7e97cf99ce9d1d9e804faf2f",
@@ -56,5 +58,9 @@
   },
   "lzvn.dmg": {
     "repro.txt": "4557596b38a38b629f0be32abd10c2dd0d148539f66ed0ae9bdff2a8b7a28def"
+  },
+  "case-sensitive.dmg": {
+    "Backups.backupdb/Host/2026-01-01-000000/HD/Name": "e83189db38554920ea572093f9ad32facf682f28ccecdac085c1511735a2b492",
+    "Backups.backupdb/Host/2026-01-01-000000/HD/name": "b908e4daaf9d57fe9cb551a689a35c9a9e0fac85fdf11faaa0a1ba0e5efc06fd"
   }
 }

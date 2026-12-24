@@ -96,6 +96,15 @@ def fill_hfs(root):
     libc = ctypes.CDLL(None, use_errno=True)
     if libc.link(os.fsencode(older / 'dir'), os.fsencode(newer / 'dir')):
         raise OSError(ctypes.get_errno(), 'directory hard link failed')
+    # what an interrupted backup and Time Machine's link to the newest one look like
+    write(host / '2026-03-01-000000.inProgress/HD/partial.txt', b'incomplete\n')
+    (host / 'Latest').symlink_to('2026-02-01-000000')
+
+
+def fill_case_sensitive(root):
+    volume = root / 'Backups.backupdb/Host/2026-01-01-000000/HD'
+    write(volume / 'name', b'lower\n')
+    write(volume / 'Name', b'upper\n')
 
 
 def digest(path):
@@ -182,6 +191,11 @@ def main():
             compress(source, root / 'repro.txt')
 
     expected[image.name] = fill_image(image, fill_lzvn)
+    check_anonymous(image)
+
+    image = FIXTURES / 'case-sensitive.dmg'
+    hdiutil('create', '-size', '4m', '-layout', 'NONE', '-fs', 'Case-sensitive HFS+', '-volname', 'Fixture', image)
+    expected[image.name] = fill_image(image, fill_case_sensitive)
     check_anonymous(image)
 
     (FIXTURES / 'expected.json').write_text(json.dumps(expected, indent=2) + '\n')
