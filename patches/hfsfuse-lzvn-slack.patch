@@ -1,0 +1,21 @@
+diff --git a/lib/libhfsuser/decmpfs.c b/lib/libhfsuser/decmpfs.c
+index 83e984a..28fa07d 100644
+--- a/lib/libhfsuser/decmpfs.c
++++ b/lib/libhfsuser/decmpfs.c
+@@ -101,7 +101,15 @@ int hfs_decmpfs_decompress(uint8_t type, unsigned char* decompressed_buf, size_t
+ 
+ #if HAVE_LZVN
+ 	if(decmpfs_compression_lzvn(type)) {
+-		*bytes_read = lzvn_decode(decompressed_buf, decompressed_buf_len, compressed_buf, compressed_buf_len);
++		// lzvn_decode silently corrupts the end of some chunks unless the output buffer has room to spare
++		size_t slack_len = decompressed_buf_len + 4096;
++		unsigned char* slack_buf = malloc(slack_len);
++		if(!slack_buf)
++			return -ENOMEM;
++		size_t decoded = lzvn_decode(slack_buf, slack_len, compressed_buf, compressed_buf_len);
++		*bytes_read = min(decoded,decompressed_buf_len);
++		memcpy(decompressed_buf,slack_buf,*bytes_read);
++		free(slack_buf);
+ 		return 0;
+ 	}
+ #endif

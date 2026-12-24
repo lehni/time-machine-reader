@@ -1,0 +1,60 @@
+{
+  "hfs-aes128.sparsebundle": {
+    "Backups.backupdb/Host/2026-01-01-000000/HD/dir/bigrsrc": "f9d0e016df994817bb7361c9850f3b938985629bf2022b1bd0ead41151d4b3d3",
+    "Backups.backupdb/Host/2026-01-01-000000/HD/dir/bigrsrc/..namedfork/rsrc": "e58646977c84fd6ed6cdc94bf9a8790a56b537e3ba332703f8889b572451d306",
+    "Backups.backupdb/Host/2026-01-01-000000/HD/dir/inside.txt": "db7d1a59cd7f0d63ca0d1eb7fe0578998541bade148734625b7ccb2e2f870a3f",
+    "Backups.backupdb/Host/2026-01-01-000000/HD/gone.txt": "9aaa22c61914e2a3c4d308b1e0007f99afe64c93bd0974e8263691ef58dc8eb7",
+    "Backups.backupdb/Host/2026-02-01-000000/HD/dir/bigrsrc": "f9d0e016df994817bb7361c9850f3b938985629bf2022b1bd0ead41151d4b3d3",
+    "Backups.backupdb/Host/2026-02-01-000000/HD/dir/bigrsrc/..namedfork/rsrc": "e58646977c84fd6ed6cdc94bf9a8790a56b537e3ba332703f8889b572451d306",
+    "Backups.backupdb/Host/2026-02-01-000000/HD/dir/inside.txt": "db7d1a59cd7f0d63ca0d1eb7fe0578998541bade148734625b7ccb2e2f870a3f",
+    "comp/ditto/big.txt": "4557596b38a38b629f0be32abd10c2dd0d148539f66ed0ae9bdff2a8b7a28def",
+    "comp/ditto/inline.txt": "b7d6617f26290c272ff0c085dc49e9cb71dd8dae506baf12fa6d1c0183c2ae8a",
+    "comp/ditto/small.txt": "1ebd990e370e0cb9046e483c773a16ccfcddf5ef7e97cf99ce9d1d9e804faf2f",
+    "plain/a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308": "fc66f021c67d064c1490a12b5a4d4d2f5167ca692a16ca12f1f3a4cda29a6fa9",
+    "plain/big.txt": "4557596b38a38b629f0be32abd10c2dd0d148539f66ed0ae9bdff2a8b7a28def",
+    "plain/inline.txt": "b7d6617f26290c272ff0c085dc49e9cb71dd8dae506baf12fa6d1c0183c2ae8a",
+    "plain/linked_a": "5f3c775a7618b56ac451fbb036042095744ab2c991f371c683c7cc5f704d19ee",
+    "plain/linked_b": "5f3c775a7618b56ac451fbb036042095744ab2c991f371c683c7cc5f704d19ee",
+    "plain/rsrconly": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "plain/rsrconly/..namedfork/rsrc": "e47d1f360832d4b4f25b7dfd2755ef8cdf6df4305928fb77ff69b9c647e94ab0",
+    "plain/small.txt": "1ebd990e370e0cb9046e483c773a16ccfcddf5ef7e97cf99ce9d1d9e804faf2f",
+    "plain/with\ttab": "7508386a20565f5cbc526eee8b3c9f39edeecd576ee90cb3dbb5ce5ac3fe9566",
+    "plain/with\nnewline": "1843653496800edfd0d30326c82f53b0338ed408468cca4a2f1b52f2f6395fc9"
+  },
+  "hfs-aes256.sparsebundle": {
+    "Backups.backupdb/Host/2026-01-01-000000/HD/dir/bigrsrc": "f9d0e016df994817bb7361c9850f3b938985629bf2022b1bd0ead41151d4b3d3",
+    "Backups.backupdb/Host/2026-01-01-000000/HD/dir/bigrsrc/..namedfork/rsrc": "e58646977c84fd6ed6cdc94bf9a8790a56b537e3ba332703f8889b572451d306",
+    "Backups.backupdb/Host/2026-01-01-000000/HD/dir/inside.txt": "db7d1a59cd7f0d63ca0d1eb7fe0578998541bade148734625b7ccb2e2f870a3f",
+    "Backups.backupdb/Host/2026-01-01-000000/HD/gone.txt": "9aaa22c61914e2a3c4d308b1e0007f99afe64c93bd0974e8263691ef58dc8eb7",
+    "Backups.backupdb/Host/2026-02-01-000000/HD/dir/bigrsrc": "f9d0e016df994817bb7361c9850f3b938985629bf2022b1bd0ead41151d4b3d3",
+    "Backups.backupdb/Host/2026-02-01-000000/HD/dir/bigrsrc/..namedfork/rsrc": "e58646977c84fd6ed6cdc94bf9a8790a56b537e3ba332703f8889b572451d306",
+    "Backups.backupdb/Host/2026-02-01-000000/HD/dir/inside.txt": "db7d1a59cd7f0d63ca0d1eb7fe0578998541bade148734625b7ccb2e2f870a3f",
+    "comp/ditto/big.txt": "4557596b38a38b629f0be32abd10c2dd0d148539f66ed0ae9bdff2a8b7a28def",
+    "comp/ditto/inline.txt": "b7d6617f26290c272ff0c085dc49e9cb71dd8dae506baf12fa6d1c0183c2ae8a",
+    "comp/ditto/small.txt": "1ebd990e370e0cb9046e483c773a16ccfcddf5ef7e97cf99ce9d1d9e804faf2f",
+    "plain/a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308a\u0308": "fc66f021c67d064c1490a12b5a4d4d2f5167ca692a16ca12f1f3a4cda29a6fa9",
+    "plain/big.txt": "4557596b38a38b629f0be32abd10c2dd0d148539f66ed0ae9bdff2a8b7a28def",
+    "plain/inline.txt": "b7d6617f26290c272ff0c085dc49e9cb71dd8dae506baf12fa6d1c0183c2ae8a",
+    "plain/linked_a": "5f3c775a7618b56ac451fbb036042095744ab2c991f371c683c7cc5f704d19ee",
+    "plain/linked_b": "5f3c775a7618b56ac451fbb036042095744ab2c991f371c683c7cc5f704d19ee",
+    "plain/rsrconly": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "plain/rsrconly/..namedfork/rsrc": "e47d1f360832d4b4f25b7dfd2755ef8cdf6df4305928fb77ff69b9c647e94ab0",
+    "plain/small.txt": "1ebd990e370e0cb9046e483c773a16ccfcddf5ef7e97cf99ce9d1d9e804faf2f",
+    "plain/with\ttab": "7508386a20565f5cbc526eee8b3c9f39edeecd576ee90cb3dbb5ce5ac3fe9566",
+    "plain/with\nnewline": "1843653496800edfd0d30326c82f53b0338ed408468cca4a2f1b52f2f6395fc9"
+  },
+  "apfs-aes256.sparsebundle": {
+    "plain/big.txt": "4557596b38a38b629f0be32abd10c2dd0d148539f66ed0ae9bdff2a8b7a28def",
+    "plain/linked_a": "5f3c775a7618b56ac451fbb036042095744ab2c991f371c683c7cc5f704d19ee",
+    "plain/linked_b": "5f3c775a7618b56ac451fbb036042095744ab2c991f371c683c7cc5f704d19ee",
+    "plain/rsrconly": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "plain/rsrconly/..namedfork/rsrc": "e47d1f360832d4b4f25b7dfd2755ef8cdf6df4305928fb77ff69b9c647e94ab0",
+    "plain/small.txt": "1ebd990e370e0cb9046e483c773a16ccfcddf5ef7e97cf99ce9d1d9e804faf2f",
+    "plain/with\ttab": "7508386a20565f5cbc526eee8b3c9f39edeecd576ee90cb3dbb5ce5ac3fe9566",
+    "plain/with\nnewline": "1843653496800edfd0d30326c82f53b0338ed408468cca4a2f1b52f2f6395fc9",
+    "plain/\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4\u00e4": "fc66f021c67d064c1490a12b5a4d4d2f5167ca692a16ca12f1f3a4cda29a6fa9"
+  },
+  "lzvn.dmg": {
+    "repro.txt": "4557596b38a38b629f0be32abd10c2dd0d148539f66ed0ae9bdff2a8b7a28def"
+  }
+}
