@@ -1,5 +1,122 @@
+diff --git a/ApfsLib/ApfsContainer.cpp b/ApfsLib/ApfsContainer.cpp
+index 61103d5..9b78f95 100644
+--- a/ApfsLib/ApfsContainer.cpp
++++ b/ApfsLib/ApfsContainer.cpp
+@@ -248,16 +248,13 @@ bool ApfsContainer::GetVolumeInfo(unsigned int fsid, apfs_superblock_t& apsb)
+ 	if (oid == 0)
+ 		return false;
+ 
+-	if (!m_omap.Lookup(omr, oid, m_nx.nx_o.o_xid))
+-		return false;
+-
+-	if (omr.paddr == 0)
+-		return false;
+-
+ 	apsb_raw.resize(GetBlocksize());
+ 
+-	if (!ReadAndVerifyHeaderBlock(apsb_raw.data(), omr.paddr))
++	if (!m_omap.Lookup(omr, oid, m_nx.nx_o.o_xid) || omr.paddr == 0 || !ReadAndVerifyHeaderBlock(apsb_raw.data(), omr.paddr))
++	{
++		std::cerr << "ERROR: Unable to read the superblock of volume " << fsid << std::endl;
+ 		return false;
++	}
+ 
+ 	memcpy(&apsb, apsb_raw.data(), sizeof(apfs_superblock_t));
+ 
+diff --git a/ApfsLib/ApfsDir.cpp b/ApfsLib/ApfsDir.cpp
+index 3349ce5..d2ce522 100644
+--- a/ApfsLib/ApfsDir.cpp
++++ b/ApfsLib/ApfsDir.cpp
+@@ -552,12 +552,13 @@ bool ApfsDir::ReadFile(void* data, uint64_t inode, uint64_t offs, size_t size)
+ 
+ 		cur_size = size;
+ 
++		// The extent found ends before the requested offset
++		if (extent_offs >= extent_size)
++			return false;
++
+ 		if ((extent_offs + cur_size) > extent_size)
+ 			cur_size = extent_size - extent_offs;
+ 
+-		if (cur_size == 0)
+-			break;
+-
+ 		if (extent_paddr != 0)
+ 		{
+ 			if (blk_offs == 0 && cur_size > m_blksize)
+@@ -567,14 +568,16 @@ bool ApfsDir::ReadFile(void* data, uint64_t inode, uint64_t offs, size_t size)
+ 			{
+ 				if (g_debug & Dbg_Dir)
+ 					std::cout << "Full read blk " << extent_paddr + blk_idx << " cnt " << (cur_size >> m_blksize_sh) << std::endl;
+-				m_vol.ReadBlocks(bdata, extent_paddr + blk_idx, cur_size >> m_blksize_sh, extent_crypto_id + blk_idx);
++				if (!m_vol.ReadBlocks(bdata, extent_paddr + blk_idx, cur_size >> m_blksize_sh, extent_crypto_id + blk_idx))
++					return false;
+ 			}
+ 			else
+ 			{
+ 				if (g_debug & Dbg_Dir)
+ 					std::cout << "Partial read blk " << extent_paddr + blk_idx << " cnt 1" << std::endl;
+ 
+-				m_vol.ReadBlocks(m_tmp_blk.data(), extent_paddr + blk_idx, 1, extent_crypto_id + blk_idx);
++				if (!m_vol.ReadBlocks(m_tmp_blk.data(), extent_paddr + blk_idx, 1, extent_crypto_id + blk_idx))
++					return false;
+ 
+ 				if (blk_offs + cur_size > m_blksize)
+ 					cur_size = m_blksize - blk_offs;
+@@ -638,7 +641,7 @@ bool ApfsDir::ListAttributes(std::vector<std::string>& names, uint64_t inode)
+ 	return true;
+ }
+ 
+-bool ApfsDir::GetAttribute(std::vector<uint8_t>& data, uint64_t inode, const char* name)
++bool ApfsDir::GetAttribute(std::vector<uint8_t>& data, uint64_t inode, const char* name, bool* failed)
+ {
+ 	uint8_t skey_buf[0x500];
+ 	j_xattr_key_t *skey = reinterpret_cast<j_xattr_key_t *>(skey_buf);
+@@ -657,7 +660,7 @@ bool ApfsDir::GetAttribute(std::vector<uint8_t>& data, uint64_t inode, const cha
+ 	skey->name_len = static_cast<int16_t>(name_len);
+ 	memcpy(skey->name, name, skey->name_len);
+ 
+-	rc = m_fs_tree.Lookup(res, skey, sizeof(j_xattr_key_t) + skey->name_len, CompareStdDirKey, this, true);
++	rc = m_fs_tree.Lookup(res, skey, sizeof(j_xattr_key_t) + skey->name_len, CompareStdDirKey, this, true, failed);
+ 	if (!rc)
+ 		return false;
+ 
+@@ -684,9 +687,13 @@ bool ApfsDir::GetAttribute(std::vector<uint8_t>& data, uint64_t inode, const cha
+ 			std::cout << "  total_bytes_read  : " << xstm->dstream.total_bytes_read << std::endl;
+ 		}
+ 
+-		data.resize(xstm->dstream.alloced_size);
+-		ReadFile(data.data(), xstm->xattr_obj_id, 0, data.size()); // Read must be multiple of 4K ...
+ 		data.resize(xstm->dstream.size);
++		if (!ReadFile(data.data(), xstm->xattr_obj_id, 0, data.size()))
++		{
++			if (failed)
++				*failed = true;
++			return false;
++		}
+ 
+ 		if (g_debug & Dbg_Dir)
+ 		{
+@@ -705,7 +712,7 @@ bool ApfsDir::GetAttribute(std::vector<uint8_t>& data, uint64_t inode, const cha
+ 	return true;
+ }
+ 
+-bool ApfsDir::GetAttributeInfo(ApfsDir::XAttr& attr, uint64_t inode, const char* name)
++bool ApfsDir::GetAttributeInfo(ApfsDir::XAttr& attr, uint64_t inode, const char* name, bool* failed)
+ {
+ 	uint8_t skey_buf[0x500];
+ 	j_xattr_key_t *skey = reinterpret_cast<j_xattr_key_t *>(skey_buf);
+@@ -723,7 +730,7 @@ bool ApfsDir::GetAttributeInfo(ApfsDir::XAttr& attr, uint64_t inode, const char*
+ 	skey->name_len = static_cast<int16_t>(name_len);
+ 	memcpy(skey->name, name, skey->name_len);
+ 
+-	rc = m_fs_tree.Lookup(res, skey, sizeof(j_xattr_key_t) + skey->name_len, CompareStdDirKey, this, true);
++	rc = m_fs_tree.Lookup(res, skey, sizeof(j_xattr_key_t) + skey->name_len, CompareStdDirKey, this, true, failed);
+ 	if (!rc)
+ 		return false;
+ 
 diff --git a/ApfsLib/ApfsDir.h b/ApfsLib/ApfsDir.h
-index e8273a9..ba3773c 100644
+index e8273a9..edcd99c 100644
 --- a/ApfsLib/ApfsDir.h
 +++ b/ApfsLib/ApfsDir.h
 @@ -111,9 +111,6 @@ public:
@@ -12,16 +129,86 @@ index e8273a9..ba3773c 100644
  		uint16_t flags;
  		uint16_t xdata_len;
  		j_xattr_dstream_t xstrm;
+@@ -129,8 +126,8 @@ public:
+ 	bool LookupName(DirRec &res, uint64_t parent_id, const char *name);
+ 	bool ReadFile(void *data, uint64_t inode, uint64_t offs, size_t size);
+ 	bool ListAttributes(std::vector<std::string> &names, uint64_t inode);
+-	bool GetAttribute(std::vector<uint8_t> &data, uint64_t inode, const char *name);
+-	bool GetAttributeInfo(XAttr &attr, uint64_t inode, const char *name);
++	bool GetAttribute(std::vector<uint8_t> &data, uint64_t inode, const char *name, bool *failed = nullptr);
++	bool GetAttributeInfo(XAttr &attr, uint64_t inode, const char *name, bool *failed = nullptr);
+ 
+ private:
+ 	static int CompareStdDirKey(const void *skey, size_t skey_len, const void *ekey, size_t ekey_len, void *context);
+diff --git a/ApfsLib/BTree.cpp b/ApfsLib/BTree.cpp
+index 10c5639..729b57b 100644
+--- a/ApfsLib/BTree.cpp
++++ b/ApfsLib/BTree.cpp
+@@ -206,7 +206,7 @@ bool BTree::Init(oid_t oid_root, xid_t xid, ApfsNodeMapper *omap)
+ 	}
+ }
+ 
+-bool BTree::Lookup(BTreeEntry &result, const void *key, size_t key_size, BTCompareFunc func, void *context, bool exact)
++bool BTree::Lookup(BTreeEntry &result, const void *key, size_t key_size, BTCompareFunc func, void *context, bool exact, bool *failed)
+ {
+ 	if (!m_root_node)
+ 		return false;
+@@ -250,6 +250,8 @@ bool BTree::Lookup(BTreeEntry &result, const void *key, size_t key_size, BTCompa
+ 		if (!node)
+ 		{
+ 			std::cerr << "BTree::Lookup: Node " << oid << " with parent " << oid_parent << " not found." << std::endl;
++			if (failed)
++				*failed = true;
+ 			return false;
+ 		}
+ 	}
+diff --git a/ApfsLib/BTree.h b/ApfsLib/BTree.h
+index c517ece..0145abe 100644
+--- a/ApfsLib/BTree.h
++++ b/ApfsLib/BTree.h
+@@ -150,7 +150,7 @@ public:
+ 
+ 	bool Init(oid_t oid_root, xid_t xid, ApfsNodeMapper *omap = nullptr);
+ 
+-	bool Lookup(BTreeEntry &result, const void *key, size_t key_size, BTCompareFunc func, void *context, bool exact);
++	bool Lookup(BTreeEntry &result, const void *key, size_t key_size, BTCompareFunc func, void *context, bool exact, bool *failed = nullptr);
+ 	bool GetIterator(BTreeIterator &it, const void *key, size_t key_size, BTCompareFunc func, void *context);
+ 	bool GetIteratorBegin(BTreeIterator &it);
+ 
+diff --git a/ApfsLib/Util.cpp b/ApfsLib/Util.cpp
+index f05de6a..6361e4d 100644
+--- a/ApfsLib/Util.cpp
++++ b/ApfsLib/Util.cpp
+@@ -451,16 +451,12 @@ size_t DecompressZLib(uint8_t *dst, size_t dst_size, const uint8_t *src, size_t
+ 
+ 	do {
+ 		ret = inflate(&strm, Z_NO_FLUSH);
+-		if (ret == Z_NEED_DICT || ret == Z_DATA_ERROR || ret == Z_MEM_ERROR)
+-		{
+-			strm.avail_out = 0;
+-			break;
+-		}
+-	} while (ret != Z_STREAM_END);
++	} while (ret == Z_OK);
+ 
+ 	inflateEnd(&strm);
+ 
+-	return dst_size - strm.avail_out;
++	// Anything else is damaged or incomplete data
++	return ret == Z_STREAM_END ? dst_size - strm.avail_out : 0;
+ }
+ 
+ size_t DecompressADC(uint8_t * dst, size_t dst_size, const uint8_t * src, size_t src_size)
 diff --git a/apfsfuse/ApfsFuse.cpp b/apfsfuse/ApfsFuse.cpp
-index bf01558..116ee12 100644
+index bf01558..fae05a1 100644
 --- a/apfsfuse/ApfsFuse.cpp
 +++ b/apfsfuse/ApfsFuse.cpp
-@@ -299,6 +299,35 @@ static void apfs_getxattr_mac(fuse_req_t req, fuse_ino_t ino, const char *name,
+@@ -299,6 +299,37 @@ static void apfs_getxattr_mac(fuse_req_t req, fuse_ino_t ino, const char *name,
  }
  #endif
  #ifdef __linux__
 +// Linux limits attributes to 64 KiB, so "name#n" gives access to the n-th 64 KiB of a longer one
-+static bool apfs_get_xattr_slice(ApfsDir &dir, std::vector<uint8_t> &data, fuse_ino_t ino, const std::string &name)
++static bool apfs_get_xattr_slice(ApfsDir &dir, std::vector<uint8_t> &data, fuse_ino_t ino, const std::string &name, bool &failed)
 +{
 +	constexpr uint64_t slice_size = 0x10000;
 +	const size_t hash = name.rfind('#');
@@ -33,35 +220,42 @@ index bf01558..116ee12 100644
 +	const uint64_t start = strtoull(name.c_str() + hash + 1, nullptr, 10) * slice_size;
 +	ApfsDir::XAttr attr;
 +
-+	if (!dir.GetAttributeInfo(attr, ino, attr_name.c_str()))
++	if (!dir.GetAttributeInfo(attr, ino, attr_name.c_str(), &failed))
 +		return false;
 +
 +	if (!(attr.flags & XATTR_DATA_STREAM))
 +	{
 +		// Embedded attributes always fit into the first slice
 +		data.clear();
-+		return start > 0 || dir.GetAttribute(data, ino, attr_name.c_str());
++		return start > 0 || dir.GetAttribute(data, ino, attr_name.c_str(), &failed);
 +	}
 +
 +	const uint64_t size = attr.xstrm.dstream.size;
 +
 +	data.resize(start < size ? std::min(size - start, slice_size) : 0);
-+	return data.empty() || dir.ReadFile(data.data(), attr.xstrm.xattr_obj_id, start, data.size());
++	if (!data.empty() && !dir.ReadFile(data.data(), attr.xstrm.xattr_obj_id, start, data.size()))
++		failed = true;
++	return !failed;
 +}
 +
  static void apfs_getxattr(fuse_req_t req, fuse_ino_t ino, const char *name, size_t size)
  {
  	ApfsDir dir(*g_volume);
-@@ -308,7 +337,7 @@ static void apfs_getxattr(fuse_req_t req, fuse_ino_t ino, const char *name, size
+@@ -308,19 +339,22 @@ static void apfs_getxattr(fuse_req_t req, fuse_ino_t ino, const char *name, size
  	if (g_debug & Dbg_Info)
  		std::cout << "apfs_getxattr: " << std::hex << ino << " " << name << " => ";
  
 -	rc = dir.GetAttribute(data, ino, name);
-+	rc = dir.GetAttribute(data, ino, name) || apfs_get_xattr_slice(dir, data, ino, name);
++	bool failed = false;
++	rc = dir.GetAttribute(data, ino, name, &failed) || (!failed && apfs_get_xattr_slice(dir, data, ino, name, failed));
  
  	if (g_debug & Dbg_Info)
  		std::cout << (rc ? "OK" : "FAIL") << std::endl;
-@@ -319,8 +348,10 @@ static void apfs_getxattr(fuse_req_t req, fuse_ino_t ino, const char *name, size
+ 
+ 	if (!rc)
+-		fuse_reply_err(req, ENODATA);
++		fuse_reply_err(req, failed ? EIO : ENODATA);
+ 	else
  	{
  		if (size == 0)
  			fuse_reply_xattr(req, data.size()); // xattr size
@@ -73,3 +267,27 @@ index bf01558..116ee12 100644
  	}
  }
  #endif
+@@ -471,15 +505,15 @@ static void apfs_read(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off, st
+ 
+ 	if (!file->IsCompressed())
+ 	{
+-		// bool rc;
+-		std::vector<char> buf(size, 0);
+-
+-		// rc =
+-		dir.ReadFile(buf.data(), file->ino.private_id, off, size);
++		// The kernel asks for whole pages, also at the end of a file
++		const uint64_t file_size = (file->ino.optional_present_flags & ApfsDir::Inode::INO_HAS_DSTREAM) ? file->ino.ds_size : 0;
++		const uint64_t start = off;
++		std::vector<char> buf(start < file_size ? std::min<uint64_t>(size, file_size - start) : 0);
+ 
+-		// std::cerr << "apfs_read: fuse_reply_buf(req, " << reinterpret_cast<uint64_t>(buf.data()) << ", " << size << ")" << std::endl;
+-
+-		fuse_reply_buf(req, buf.data(), buf.size());
++		if (!buf.empty() && !dir.ReadFile(buf.data(), file->ino.private_id, start, buf.size()))
++			fuse_reply_err(req, EIO);
++		else
++			fuse_reply_buf(req, buf.data(), buf.size());
+ 	}
+ 	else
+ 	{

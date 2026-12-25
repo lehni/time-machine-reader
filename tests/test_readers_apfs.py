@@ -2,6 +2,7 @@ import errno
 import hashlib
 import json
 import os
+import random
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -17,6 +18,7 @@ EXPECTED = json.loads((FIXTURES / 'expected.json').read_text())
 GENERATED = 'apfs-aes256.sparsebundle'
 ENCRYPTED_VOLUME = 'apfs-encrypted-volume.sparsebundle'
 RSRC = '/..namedfork/rsrc'
+BLOCK = 4096
 
 # a real backup of a virtual machine, too large to be committed
 REAL = Path(__file__).parents[1] / 'fixtures-local/TM.sparsebundle'
@@ -25,11 +27,58 @@ NEWER, OLDER = '2026-12-24-235834', '2026-12-24-235808'
 needs_real_backup = pytest.mark.skipif(not REAL.exists(), reason='fixtures-local/TM.sparsebundle is absent')
 
 
+class DamagedBundle(Bundle):
+    """Stands in for a failing disk, which a bundle on a healthy one cannot provide."""
+
+    def __init__(self, path, password=None):
+        super().__init__(path, password)
+        self.unreadable = set()
+        self.replaced = {}
+
+    def read(self, offset, length):
+        if any(offset < start + BLOCK and start < offset + length for start in self.unreadable):
+            raise OSError(errno.EIO, 'unreadable block')
+        data = bytearray(super().read(offset, length))
+        for position, value in self.replaced.items():
+            if offset <= position < offset + len(data):
+                data[position - offset] = value
+        return bytes(data)
+
+    def find(self, content):
+        """The offsets of all places that hold the content."""
+        data = super().read(0, self.size)
+        offsets = []
+        offset = data.find(content)
+        while offset >= 0:
+            offsets.append(offset)
+            offset = data.find(content, offset + 1)
+        assert offsets
+        return offsets
+
+    def make_unreadable(self, content):
+        self.unreadable = {offset - offset % BLOCK for offset in self.find(content)}
+
+
 @contextmanager
 def served(path, password=None):
-    bundle = Bundle(path, password)
+    with served_bundle(Bundle(path, password)) as image:
+        yield image
+
+
+@contextmanager
+def served_bundle(bundle):
     with serve(bundle, find_partition(bundle.read)) as image:
         yield image
+
+
+@contextmanager
+def damaged_volume(bundle):
+    with served_bundle(bundle) as image, mount_apfs(image) as root:
+        yield root
+
+
+def raises_io_error():
+    return pytest.raises(OSError, match=rf'\[Errno {errno.EIO}\]')
 
 
 @contextmanager
@@ -157,3 +206,72 @@ def test_wrong_password_of_a_volume_raises(password):
         with pytest.raises(WrongPassword):
             with mount_apfs(image, password=password):
                 pass
+
+
+def test_reads_a_sparse_file():
+    with generated_volume() as root:
+        assert digest((root / 'plain/sparse').read_bytes()) == EXPECTED[GENERATED]['plain/sparse']
+
+
+# the last line is in a block that is only read in part
+@pytest.mark.parametrize('line', [b'\nline 30000 ', b'\nline 59999 '])
+def test_unreadable_block_of_a_file_is_an_error(line):
+    bundle = DamagedBundle(FIXTURES / GENERATED, 'test-pass')
+    bundle.make_unreadable(line)
+    with damaged_volume(bundle) as root:
+        with raises_io_error():
+            (root / 'plain/big.txt').read_bytes()
+        assert (root / 'plain/small.txt').read_bytes() == b'hello compressed world\n' * 40
+
+
+def test_unreadable_block_of_a_resource_fork_is_an_error():
+    bundle = DamagedBundle(FIXTURES / GENERATED, 'test-pass')
+    # in the second slice
+    bundle.make_unreadable(random.Random(2).randbytes(200 * 1024)[100000:100032])
+    with damaged_volume(bundle) as root:
+        path = root / 'plain/bigrsrc'
+        assert len(os.getxattr(path, 'com.apple.ResourceFork#0')) == 65536
+        with raises_io_error():
+            os.getxattr(path, 'com.apple.ResourceFork#1')
+        with raises_io_error():
+            read_apfs_fork(path)
+
+
+def test_unreadable_block_of_an_attribute_is_an_error():
+    bundle = DamagedBundle(FIXTURES / GENERATED, 'test-pass')
+    bundle.make_unreadable(b'FONTDATA' * 500)
+    with damaged_volume(bundle) as root, raises_io_error():
+        os.getxattr(root / 'plain/rsrconly', 'com.apple.ResourceFork')
+
+
+@pytest.mark.parametrize('damage', ['changed', 'cut short'])
+def test_damaged_compressed_block_is_an_error(damage):
+    bundle = DamagedBundle(FIXTURES / GENERATED, 'test-pass')
+    with damaged_volume(bundle) as root:
+        start = os.getxattr(root / 'comp/fork.txt', 'com.apple.ResourceFork#0')[:BLOCK]
+    # the fork has a header, the size of its only resource, and the number of blocks
+    # before the table with the offset and size of each block
+    table = 256 + 4 + 4
+    for fork in bundle.find(start):
+        if damage == 'changed':
+            position = fork + 2000
+            bundle.replaced[position] = start[2000] ^ 0xff
+        else:
+            # the second lowest byte of the size of the first block
+            position = fork + table + 5
+            bundle.replaced[position] = start[table + 5] // 2
+    with damaged_volume(bundle) as root:
+        with raises_io_error():
+            (root / 'comp/fork.txt').read_bytes()
+
+
+def test_unreadable_volume_is_an_error():
+    bundle = DamagedBundle(FIXTURES / GENERATED, 'test-pass')
+    with served_bundle(bundle) as image:
+        with pytest.raises(NotTimeMachine):
+            apfs_snapshot_ids(image)
+    # the magic number follows the 32 bytes of the object header
+    bundle.unreadable = {offset - 32 for offset in bundle.find(b'APSB') if offset % BLOCK == 32}
+    with served_bundle(bundle) as image:
+        with pytest.raises(RuntimeError, match='superblock of volume 0'):
+            apfs_snapshot_ids(image)

@@ -140,10 +140,23 @@ def fill_plain(root):
     os.link(plain / 'linked_a', plain / 'linked_b')
 
 
+def craft_sparse(path):
+    """Writes a file with a hole in the middle and one at the end."""
+    with open(path, 'wb') as file:
+        file.write(b'start' * 10000)
+        # APFS only leaves out large holes
+        file.seek(20 << 20)
+        file.write(b'middle')
+        file.truncate(24 << 20)
+    if path.stat().st_blocks * 512 >= path.stat().st_size:
+        raise RuntimeError(f'{path.name} is not sparse')
+
+
 def fill_apfs(root):
     fill_plain(root)
     write(root / 'plain/bigrsrc', b'has a large resource fork')
     Path(f'{root}/plain/bigrsrc{RSRC}').write_bytes(random.Random(2).randbytes(200 * 1024))
+    craft_sparse(root / 'plain/sparse')
     craft_compressed(root / 'comp/attribute.txt', b'hello compressed world\n' * 1000, in_fork=False)
     craft_compressed(root / 'comp/fork.txt', numbered_lines(), in_fork=True)
 
