@@ -7,7 +7,7 @@ import unicodedata
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Literal
 
 from tmreader.readers import Snapshot
@@ -28,27 +28,36 @@ def walk(snapshots: Iterable[Snapshot], exclude: list[str]) -> Iterator[Entry]:
     """Yield the files, folders and symlinks to extract from snapshots given newest first.
 
     Everything in the newest snapshot holding a volume is `latest`, what only older ones hold is
-    `deleted`, in its newest version. An entry has to be used before the next one is requested.
-    Whatever cannot be read is yielded with its error, once for each snapshot it fails in. The
-    relpath of a volume whose root folder fails is empty.
+    `deleted`, in its newest version. A path that became another kind of thing counts as deleted
+    too. What is at or below a path that the newest snapshot cannot read is `latest`, taken from
+    older ones. An entry has to be used before the next one is requested. Whatever cannot be read is
+    yielded with its error, once for each snapshot it fails in. The relpath of a volume whose root
+    folder fails is empty.
     """
-    patterns = [_normalize(pattern) for pattern in exclude]
-    # what newer snapshots hold, per machine and volume
-    newer: dict[tuple[str, str], set[str]] = {}
+    patterns = [_normalize(pattern).rstrip('/') for pattern in exclude]
+    # the paths and their kinds that newer snapshots hold, per machine and volume
+    newer: dict[tuple[str, str], set[tuple[str, int]]] = {}
+    # what the newest snapshot of a volume cannot read
+    unreadable: dict[tuple[str, str], set[str]] = {}
     for snapshot in snapshots:
         for volume, root in snapshot.volumes.items():
             key = snapshot.machine, volume
-            section = 'deleted' if key in newer else 'latest'
+            is_newest = key not in newer
+            unread = unreadable.setdefault(key, set())
             known = newer.setdefault(key, set())
             # only added afterwards, as two names of one snapshot may compare equal
             found = set()
-            for relpath, source, error in _scan(root, '', patterns):
+            for relpath, source, kind, error in _scan(root, '', patterns):
                 compared = _normalize(relpath)
                 if not snapshot.case_sensitive:
                     compared = compared.lower()
-                if error or compared not in known:
-                    yield Entry(section, volume, relpath, source, snapshot, error)
-                found.add(compared)
+                if error or (compared, kind) not in known:
+                    is_latest = is_newest or any(PurePosixPath(compared).is_relative_to(path) for path in unread)
+                    yield Entry('latest' if is_latest else 'deleted', volume, relpath, source, snapshot, error)
+                if error and is_newest:
+                    unread.add(compared)
+                # a path that cannot be stat'ed has no kind, so an older readable copy still counts
+                found.add((compared, kind))
             known |= found
 
 
@@ -57,12 +66,13 @@ def _normalize(path):
 
 
 def _scan(path, relpath, patterns, ancestors=()):
-    """Yield `(relpath, path, error)` for a path and everything below it, folders first."""
+    """Yield `(relpath, path, kind, error)` for a path and everything below it, folders first."""
     names = []
-    error = None
+    kind = error = None
     try:
         status = path.lstat()
-        if stat.S_ISDIR(status.st_mode):
+        kind = stat.S_IFMT(status.st_mode)
+        if stat.S_ISDIR(kind):
             identity = status.st_dev, status.st_ino
             # HFS+ links folders, so a damaged volume can hold one inside itself
             if identity in ancestors:
@@ -73,7 +83,7 @@ def _scan(path, relpath, patterns, ancestors=()):
         error = exception
     # the root folder of a volume is only of interest if it fails
     if relpath or error:
-        yield relpath, path, error
+        yield relpath, path, kind, error
     for name in names:
         child = f'{relpath}/{name}' if relpath else name
         if not any(fnmatchcase(_normalize(child), pattern) for pattern in patterns):
