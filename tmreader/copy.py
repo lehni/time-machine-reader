@@ -17,68 +17,122 @@ from tmreader.walk import Entry
 
 # what a name can have, so that the `._` of its sidecar still fits
 NAME_LIMIT = 255 - len('._')
-# how the file system stores forks, compression and symlinks, ACLs and HFS+ links, and what
-# hfsfuse adds of its own
-SKIPPED_XATTRS = 'com.apple.ResourceFork', 'com.apple.decmpfs', 'com.apple.fs.symlink'
-SKIPPED_XATTR_PREFIXES = 'com.apple.system.', 'hfsfuse.'
+# how the file system stores compression and symlinks, ACLs and HFS+ links, the bookkeeping of
+# Time Machine, and what hfsfuse adds of its own
+SKIPPED_XATTRS = 'com.apple.decmpfs', 'com.apple.fs.symlink'
+SKIPPED_XATTR_PREFIXES = 'com.apple.system.', 'com.apple.timemachine.private.', 'hfsfuse.'
 
 
-def copy_entry(entry: Entry, dest: Path, taken: set[str]) -> Path:
-    """Copy an entry to `dest/machine/section/volume/relpath` and return the path of the copy.
+def reserve(entry: Entry, dest: Path, taken: set[str]) -> Path:
+    """Choose the path `dest/machine/section/volume/relpath` for the copy of an entry.
 
-    Metadata goes into a `._` file next to it. `taken` collects what this run has written, so that
-    no copy replaces another one: an empty set for the first entry, then the same one for all. A
-    path that is taken, also by a name that only differs in case or normalization, or a name that
-    is too long, gets a hash suffix. On failure, no partial or temporary file remains.
+    `taken` collects the paths chosen so far, so that no copy replaces another one: an empty set
+    for the first entry, then the same one for all. A path that is taken, also by a name that only
+    differs in case or normalization, or a name that is too long, gets a hash suffix. The same
+    entries in the same order get the same paths, so reserve those that are not copied too.
     """
+    kind = _status(entry).st_mode
+    originals = [entry.snapshot.machine, entry.section, entry.volume, *entry.relpath.split('/')]
+    names = [_folder_name(originals[0]), originals[1], _folder_name(originals[2]), *originals[3:]]
+    path = dest
+    for depth, name in enumerate(names, 1):
+        is_folder = depth < len(names) or stat.S_ISDIR(kind)
+        # what tells apart the folders of the source, to find the path of one again
+        original = '\0'.join(originals[:depth]) if is_folder else None
+        path = _claim(path, name, original, is_folder or _has_xattrs(entry), taken)
+    return path
+
+
+def copy_entry(entry: Entry, path: Path) -> Path:
+    """Copy an entry to the path that `reserve()` chose for it, and return that path.
+
+    Metadata goes into a `._` file next to it. On failure, no partial or temporary file remains.
+    """
+    status = _status(entry)
+    is_folder = stat.S_ISDIR(status.st_mode)
+    metadata = _read_metadata(entry)
+    times = status.st_mtime_ns, status.st_mtime_ns
+    _make_parents(path, depth=len(entry.relpath.split('/')) + 2)
+
+    # refused before anything is written, as the sidecar there belongs to what is there
+    if os.path.lexists(path) and _is_real_folder(path) != is_folder:
+        code = errno.EEXIST if is_folder else errno.EISDIR
+        raise OSError(code, 'something of another kind is in the way', str(path))
+
+    sidecar = _sidecar(path)
+    with _keeping_mtime(path.parent), _temporary_folder(path.parent) as temporary:
+        copy = temporary / 'copy'
+        if stat.S_ISLNK(status.st_mode):
+            os.symlink(os.readlink(entry.source), copy)
+        elif not is_folder:
+            shutil.copyfile(entry.source, copy)
+            os.chmod(copy, stat.S_IMODE(status.st_mode))
+        if not is_folder:
+            os.utime(copy, ns=times, follow_symlinks=False)
+        try:
+            if metadata is not None:
+                (temporary / 'sidecar').write_bytes(metadata)
+                os.replace(temporary / 'sidecar', sidecar)
+            if not is_folder:
+                os.replace(copy, path)
+            elif not path.exists():
+                path.mkdir()
+        except BaseException:
+            # a sidecar must not stay without what it describes
+            if metadata is not None and not os.path.lexists(path):
+                sidecar.unlink(missing_ok=True)
+            raise
+        # left by an earlier copy; without attributes the name is not reserved for this path
+        if metadata is None and (is_folder or _has_xattrs(entry)):
+            sidecar.unlink(missing_ok=True)
+
+    if is_folder:
+        # it has to stay writable for what it holds
+        os.chmod(path, stat.S_IMODE(status.st_mode) | stat.S_IRWXU)
+        os.utime(path, ns=times)
+    return path
+
+
+def _status(entry):
     if entry.error:
         raise entry.error
     status = entry.source.lstat()
-    kind = stat.S_IFMT(status.st_mode)
-    if kind not in (stat.S_IFREG, stat.S_IFDIR, stat.S_IFLNK):
+    if stat.S_IFMT(status.st_mode) not in (stat.S_IFREG, stat.S_IFDIR, stat.S_IFLNK):
         raise OSError(errno.EINVAL, 'cannot be copied, as it is no file, folder or symlink', str(entry.source))
-    metadata = _read_metadata(entry)
-    times = status.st_mtime_ns, status.st_mtime_ns
+    return status
 
-    names = [entry.snapshot.machine.replace('/', ':'), entry.section, entry.volume, *entry.relpath.split('/')]
 
-    dest.mkdir(parents=True, exist_ok=True)
-    parent = dest
-    for depth, name in enumerate(names[:-1], 1):
-        parent = _make_folder(parent, name, '/'.join(names[:depth]), False, taken)
+def _folder_name(name):
+    """The name of a machine or volume as one folder of the layout."""
+    name = name.replace('/', ':')
+    return '_' * max(len(name), 1) if name in ('', '.', '..') else name
 
-    if kind == stat.S_IFDIR:
-        out = _make_folder(parent, names[-1], '/'.join(names), metadata is not None, taken)
-        with _keeping_mtime(parent):
-            if metadata is not None:
-                with _temporary_folder(parent) as temporary:
-                    (temporary / 'sidecar').write_bytes(metadata)
-                    os.replace(temporary / 'sidecar', _sidecar(out))
-        # it has to stay writable for what it holds
-        os.chmod(out, stat.S_IMODE(status.st_mode) | stat.S_IRWXU)
-        os.utime(out, ns=times)
-        return out
 
-    out = _claim(parent, names[-1], None, metadata is not None, taken)
-    with _keeping_mtime(parent), _temporary_folder(parent) as temporary:
-        copy = temporary / 'copy'
-        if kind == stat.S_IFLNK:
-            os.symlink(os.readlink(entry.source), copy)
-        else:
-            shutil.copyfile(entry.source, copy)
-            os.chmod(copy, stat.S_IMODE(status.st_mode))
-        os.utime(copy, ns=times, follow_symlinks=False)
-        if metadata is None:
-            os.replace(copy, out)
-        else:
-            (temporary / 'sidecar').write_bytes(metadata)
-            os.replace(temporary / 'sidecar', _sidecar(out))
-            try:
-                os.replace(copy, out)
-            except OSError:
-                _sidecar(out).unlink()
-                raise
-    return out
+def _make_parents(path, depth):
+    """Make the folders that hold a path, `depth` of them below the destination."""
+    path.parents[depth].mkdir(parents=True, exist_ok=True)
+    for folder in reversed(path.parents[:depth]):
+        # mkdir() refuses a symlink, which nothing may be written through
+        if not _is_real_folder(folder):
+            with _keeping_mtime(folder.parent):
+                folder.mkdir()
+
+
+def _is_real_folder(path):
+    return path.is_dir() and not path.is_symlink()
+
+
+def _xattrs(entry):
+    """The names of the attributes to preserve, as `(name, name without the prefix)`."""
+    for name in os.listxattr(entry.source, follow_symlinks=False):
+        plain = name.removeprefix(entry.snapshot.xattr_prefix)
+        if plain not in SKIPPED_XATTRS and not plain.startswith(SKIPPED_XATTR_PREFIXES):
+            yield name, plain
+
+
+def _has_xattrs(entry):
+    """Whether the entry can have metadata, as a resource fork is listed too."""
+    return any(_xattrs(entry))
 
 
 def _read_metadata(entry):
@@ -86,9 +140,9 @@ def _read_metadata(entry):
     snapshot = entry.snapshot
     finder_info = b''
     xattrs = {}
-    for name in os.listxattr(entry.source, follow_symlinks=False):
-        plain = name.removeprefix(snapshot.xattr_prefix)
-        if plain in SKIPPED_XATTRS or plain.startswith(SKIPPED_XATTR_PREFIXES):
+    for name, plain in _xattrs(entry):
+        # read_fork() knows whether it is a fork or only compressed content
+        if plain == 'com.apple.ResourceFork':
             continue
         try:
             value = os.getxattr(entry.source, name, follow_symlinks=False)
@@ -106,19 +160,11 @@ def _read_metadata(entry):
         return pack(finder_info, resource_fork, xattrs)
 
 
-def _make_folder(parent, name, original, has_sidecar, taken):
-    path = _claim(parent, name, original, has_sidecar, taken)
-    # mkdir() refuses a symlink, which nothing may be written through
-    if path.is_symlink() or not path.is_dir():
-        with _keeping_mtime(parent):
-            path.mkdir()
-    return path
-
-
 def _claim(parent, name, original, has_sidecar, taken):
     """Choose the path for a name, and reserve it and that of its sidecar.
 
-    A folder, which has an `original`, keeps the path that it got first.
+    A folder, which has an `original`, keeps the path that it got first. It has to reserve its
+    sidecar even without metadata, so that every lookup passes over the same candidates.
     """
     for candidate in _candidates(name):
         path = parent / candidate
