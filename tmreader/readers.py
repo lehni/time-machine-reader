@@ -14,7 +14,7 @@ from typing import Literal
 
 from tmreader.unlock import WrongPassword
 
-FORK_SLICE = 65536
+XATTR_SLICE = 65536
 APFS_VOLUME = re.compile(r'Volume (\d+) ')
 APFS_NAME = re.compile(r'Name: +(.*?)(?: \(Case-(in)?sensitive\))?')
 APFS_SNAPSHOT = re.compile(r" +(\d+) : 'com\.apple\.TimeMachine\.(.+)\.backup'")
@@ -165,10 +165,15 @@ def read_apfs_fork(path: Path) -> bytes:
     name = 'com.apple.ResourceFork'
     if not _may_have_fork(path, '') or name not in os.listxattr(path):
         return b''
-    # our patch to apfs-fuse adds the slices, as Linux limits an attribute to 64 KiB
-    slices = [os.getxattr(path, f'{name}#0')]
-    while len(slices[-1]) == FORK_SLICE:
-        slices.append(os.getxattr(path, f'{name}#{len(slices)}'))
+    return read_apfs_xattr(path, name)
+
+
+def read_apfs_xattr(path: Path, name: str) -> bytes:
+    """Read an attribute that can be longer than the 64 KiB that Linux allows."""
+    # our patch to apfs-fuse adds the slices
+    slices = [os.getxattr(path, f'{name}#0', follow_symlinks=False)]
+    while len(slices[-1]) == XATTR_SLICE:
+        slices.append(os.getxattr(path, f'{name}#{len(slices)}', follow_symlinks=False))
     return b''.join(slices)
 
 
