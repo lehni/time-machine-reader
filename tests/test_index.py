@@ -1,11 +1,14 @@
 import errno
 import json
 import os
+from dataclasses import replace
 
 import pytest
 
+from tmreader import extract as extract_module
+from tmreader.copy import copy_entry
 from tmreader.extract import extract_entry
-from tmreader.index import Index, SnapshotsChanged
+from tmreader.index import DestinationInUse, Index, IndexDamaged, SnapshotsChanged
 from tmreader.readers import Snapshot
 from tmreader.verify import Result
 from tmreader.walk import Entry
@@ -24,15 +27,27 @@ def unreadable(item):
 
 def run(entries, dest):
     """Extract the entries like a new run of the tool, and return the output name and status of each."""
-    index = Index(dest, IDS)
     taken = set()
     extracted = []
-    for item in entries:
-        found = extract_entry(item, dest, taken, index, second=None)
-        if found:
-            index.add(item, *found)
-        extracted.append(found and (found[0] and found[0].name, found[1].status))
+    with Index(dest, IDS) as index:
+        for item in entries:
+            found = extract_entry(item, dest, taken, index, second=None)
+            if found:
+                index.add(item, *found)
+            extracted.append(found and (found[0] and found[0].name, found[1].status))
+        index.commit()
     return extracted
+
+
+def add(item, out, result, dest):
+    with Index(dest, IDS) as index:
+        index.add(item, out, result)
+        index.commit()
+
+
+def is_done(item, dest):
+    with Index(dest, IDS) as index:
+        return index.is_done(item)
 
 
 def records(dest):
@@ -71,6 +86,7 @@ def test_index_starts_with_the_snapshots_and_describes_each_entry(make, dest):
     assert json.loads(record) == {
         'original': 'HD/file',
         'output': 'Host/latest/HD/file',
+        'sidecar': False,
         'snapshot': 'Host/2',
         'size': 4,
         'mtime': 1_000_000_123,
@@ -112,11 +128,96 @@ def test_absent_output_is_extracted_again(make, dest):
 def test_only_verified_entries_are_done(make, dest, status):
     item = make('file')
     run([item], dest)
-    index = Index(dest, IDS)
-    assert index.is_done(item)
-    index.add(item, dest / 'Host/latest/HD/file', Result(status))
-    assert not index.is_done(item)
-    assert not Index(dest, IDS).is_done(item)
+    assert is_done(item, dest)
+    add(item, dest / 'Host/latest/HD/file', Result(status), dest)
+    assert not is_done(item, dest)
+
+
+def test_replaced_or_shortened_output_is_not_done(make, dest):
+    item = make('file')
+    out = dest / 'Host/latest/HD/file'
+    run([item], dest)
+    out.write_bytes(b'dat')
+    assert not is_done(item, dest)
+    out.unlink()
+    out.symlink_to('data')
+    assert not is_done(item, dest)
+
+
+def test_folder_replaced_by_an_empty_file_is_not_done(source, dest):
+    (source / 'dir').mkdir()
+    item = entry(source / 'dir')
+    run([item], dest)
+    out = dest / 'Host/latest/HD/dir'
+    out.rmdir()
+    out.touch()
+    assert not is_done(item, dest)
+
+
+def test_interrupted_second_copy_is_not_done(make, dest, monkeypatch):
+    item = make('file')
+    run([item], dest)
+    (dest / 'Host/latest/HD/file').unlink()
+
+    def copy_and_stop(entry, path):
+        copy_entry(entry, path)
+        raise KeyboardInterrupt
+
+    # nothing else stops a run at exactly this point
+    monkeypatch.setattr(extract_module, 'copy_entry', copy_and_stop)
+    with pytest.raises(KeyboardInterrupt):
+        run([item], dest)
+    assert (dest / 'Host/latest/HD/file').exists()
+    assert not is_done(item, dest)
+
+
+def test_results_that_are_not_committed_are_not_done(make, dest):
+    item = make('file')
+    with Index(dest, IDS) as index:
+        index.add(item, *extract_entry(item, dest, set(), index, second=None))
+    assert not is_done(item, dest)
+
+
+def test_rejected_results_are_failed(make, source, dest):
+    items = [make('file'), unreadable(entry(source / 'absent'))]
+    with Index(dest, IDS) as index:
+        for item in items:
+            index.add(item, *extract_entry(item, dest, set(), index, second=None))
+        index.reject('changed')
+    assert [(record['status'], record['reason'], record['sha256']) for record in records(dest)] == [
+        ('failed', 'changed', ''),
+        ('failed', '[Errno 5] unreadable', ''),
+    ]
+
+
+def test_source_that_gets_unreadable_after_verifying_fails_only_its_entry(make, dest):
+    items = [make('a'), make('b')]
+    with Index(dest, IDS) as index:
+        for item in items:
+            out, result = extract_entry(item, dest, set(), index, second=None)
+            if item is items[0]:
+                item.source.unlink()
+            assert index.add(item, out, result).status == ('failed' if item is items[0] else 'verified')
+        index.commit()
+    assert [record['status'] for record in records(dest)] == ['failed', 'verified']
+
+
+def test_only_one_run_can_use_a_destination(dest):
+    with Index(dest, IDS):
+        with pytest.raises(DestinationInUse):
+            Index(dest, IDS)
+    Index(dest, IDS).close()
+
+
+@pytest.mark.parametrize('line', ['{"original": "HD/fi', '{}', '[]', '\0\0\0'])
+def test_damaged_line_is_reported_with_its_place(make, dest, line):
+    run([make('file')], dest)
+    path = dest / 'index.jsonl'
+    path.write_text(path.read_text() + f'{line}\n')
+    before = path.read_bytes()
+    with pytest.raises(IndexDamaged, match=r'index\.jsonl, line 3'):
+        Index(dest, IDS)
+    assert path.read_bytes() == before
 
 
 def test_entry_with_an_error_is_failed_without_touching_the_source(source, dest):
@@ -230,8 +331,46 @@ def test_file_named_like_a_sidecar_can_be_extracted_again(make, dest):
     (dest / 'Host/latest/HD/file').unlink()
     assert run(items, dest) == [None, ('file', 'verified')]
     # also after its copy was found to be wrong
-    Index(dest, IDS).add(items[0], dest / 'Host/latest/HD/._file', Result('failed'))
+    add(items[0], dest / 'Host/latest/HD/._file', Result('failed'), dest)
     assert run(items, dest) == [('._file', 'verified'), None]
+
+
+def test_sidecar_stays_protected_where_another_copy_failed_before(make, dest):
+    other, file = make('._file', b'a file of its own'), make('file', xattr=b'value')
+    sidecar = dest / 'Host/latest/HD/._file'
+    add(other, sidecar, Result('failed'), dest)
+    assert run([unreadable(other), file], dest) == [(None, 'failed'), ('file', 'verified')]
+    before = sidecar.read_bytes()
+    assert run([other, file], dest) == [(None, 'failed'), None]
+    assert sidecar.read_bytes() == before
+
+
+def older(item):
+    """The entry of the same path and size in an older snapshot."""
+    snapshot = replace(item.snapshot, date='1')
+    return replace(item, snapshot=snapshot)
+
+
+def test_output_that_another_entry_wrote_later_is_not_done(make, dest):
+    item = make('file')
+    out = dest / 'Host/latest/HD/file'
+    run([item], dest)
+    assert is_done(item, dest)
+    add(older(item), out, Result('verified', 4), dest)
+    assert not is_done(item, dest)
+    assert is_done(older(item), dest)
+
+
+def test_interrupted_copy_to_an_absent_output_of_another_entry_leaves_neither_done(make, dest):
+    item = make('file')
+    out = dest / 'Host/latest/HD/file'
+    run([item], dest)
+    out.unlink()
+    with Index(dest, IDS) as index:
+        assert index.claim(older(item), out)
+        copy_entry(older(item), out)
+    assert not is_done(item, dest)
+    assert not is_done(older(item), dest)
 
 
 def test_skipped_entries_keep_their_path_reserved(make, dest):
@@ -253,5 +392,6 @@ def test_unknown_compression_is_not_reported_as_verified(make, dest):
 
     item = make('file')
     os.setxattr(item.source, 'user.com.apple.decmpfs', b'fpmc' + (99).to_bytes(4, 'little') + (4).to_bytes(8, 'little'))
-    _, result = extract_entry(item, dest, set(), Index(dest, IDS), Second())
+    with Index(dest, IDS) as index:
+        _, result = extract_entry(item, dest, set(), index, Second())
     assert (result.status, result.size) == ('unverified', 4)

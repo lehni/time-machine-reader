@@ -1,5 +1,7 @@
 """Extract the latest state of a backup, and what was deleted before, to a destination."""
 
+import os
+import time
 from collections.abc import Iterator, Sequence
 from contextlib import closing, contextmanager
 from pathlib import Path
@@ -9,7 +11,7 @@ from tmreader.image import serve
 from tmreader.index import Index
 from tmreader.partition import find_partition
 from tmreader.readers import apfs_snapshot_ids, apfs_snapshots, hfs_snapshot_ids, hfs_snapshots
-from tmreader.unlock import Bundle
+from tmreader.unlock import Bundle, NotABundle
 from tmreader.verify import ApfsSecondReader, HfsSecondReader, Result, SecondReader, verify
 from tmreader.walk import Entry, walk
 
@@ -19,34 +21,40 @@ class BackupChanged(Exception):
 
 
 def extract(
-    path: Path, dest: Path, password: str | None = None, exclude: Sequence[str] = ()
+    path: Path, dest: Path, password: str | None = None, exclude: Sequence[str] = (), check_interval: float = 60
 ) -> Iterator[tuple[Entry, Result]]:
     """Copy and verify the entries of a sparsebundle, and yield the result of each.
 
-    Those that an earlier run verified are skipped. Raises `BackupChanged` as soon as something
-    writes to the backup, and records the entry that was read meanwhile as failed.
+    Those that an earlier run verified are skipped. Whether something wrote to the backup is checked
+    at the end and every `check_interval` seconds, as it takes a look at every band. Only then the
+    results since the last check are recorded and yielded, when their sources may be gone already.
+    After a change they are recorded as failed, and `BackupChanged` is raised.
     """
     path, dest = Path(path), Path(dest)
     state = _bundle_state(path)
+    if state is None:
+        raise NotABundle(f'{path} is not a sparsebundle')
     bundle = Bundle(path, password)
     partition = find_partition(bundle.read)
-    changed = BackupChanged('backup changed while reading')
-    with serve(bundle, partition) as image, _open_backup(image, partition.kind, password) as (ids, snapshots, second):
-        index = Index(dest, ids)
+    with (
+        serve(bundle, partition) as image,
+        _open_backup(image, partition.kind, password) as (ids, snapshots, second),
+        Index(dest, ids) as index,
+    ):
         taken = set()
+        results = []
+        checked = time.monotonic()
         for entry in walk(snapshots, list(exclude)):
             extracted = extract_entry(entry, dest, taken, index, second)
-            if not extracted:
-                continue
-            out, result = extracted
-            if _bundle_state(path) != state:
-                index.add(entry, out, Result('failed', reason=str(changed)))
-                raise changed
-            index.add(entry, out, result)
-            yield entry, result
-    # what was skipped or listed last
-    if _bundle_state(path) != state:
-        raise changed
+            if extracted:
+                results.append((entry, index.add(entry, *extracted)))
+            if time.monotonic() - checked >= check_interval:
+                _commit_unless_changed(index, path, state)
+                yield from results
+                results = []
+                checked = time.monotonic()
+        _commit_unless_changed(index, path, state)
+        yield from results
 
 
 def extract_entry(
@@ -61,7 +69,7 @@ def extract_entry(
         path = reserve(entry, dest, taken)
         if index.is_done(entry):
             return None
-        if index.is_taken(entry, path):
+        if not index.claim(entry, path):
             return None, Result('failed', reason=f'the verified copy of another original is in the way: {path}')
         copy_entry(entry, path)
     except OSError as error:
@@ -80,5 +88,21 @@ def _open_backup(image, kind, password):
             yield apfs_snapshot_ids(image), snapshots, ApfsSecondReader()
 
 
+def _commit_unless_changed(index, path, state):
+    if _bundle_state(path) != state:
+        reason = 'backup changed while reading'
+        index.reject(reason)
+        raise BackupChanged(reason)
+    index.commit()
+
+
 def _bundle_state(path):
-    return [(path / name).stat().st_mtime_ns for name in ('bands', 'Info.plist')]
+    """The sizes and times of what a backup writes to, or None if something is missing."""
+    try:
+        with os.scandir(path / 'bands') as bands:
+            statuses = {band.name: band.stat() for band in bands}
+        for name in ('bands', 'Info.plist'):
+            statuses[f'/{name}'] = (path / name).stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    return {name: (status.st_size, status.st_mtime_ns) for name, status in statuses.items()}

@@ -7,9 +7,12 @@ from pathlib import Path
 
 import pytest
 
+from tmreader import extract as extract_module
 from tmreader.extract import BackupChanged, extract
 from tmreader.index import SnapshotsChanged
-from tmreader.unlock import WrongPassword
+from tmreader.unlock import NotABundle, WrongPassword
+from tmreader.verify import verify
+from tmreader.walk import walk
 
 FIXTURES = Path(__file__).parent / 'fixtures'
 BUNDLE = FIXTURES / 'hfs-aes256.sparsebundle'
@@ -68,7 +71,7 @@ def test_rerun_copies_nothing(dest):
 
 def test_stopped_run_is_resumed_and_leaves_no_mount(dest):
     mounts = Path('/proc/mounts').read_text()
-    with closing(extract(BUNDLE, dest, PASSWORD)) as run:
+    with closing(extract(BUNDLE, dest, PASSWORD, check_interval=0)) as run:
         first, _ = next(run)
     assert Path('/proc/mounts').read_text() == mounts
     assert first.relpath not in [entry.relpath for entry, _ in extract(BUNDLE, dest, PASSWORD)]
@@ -92,12 +95,23 @@ def test_wrong_password_leaves_the_destination_alone(dest):
     assert not dest.exists()
 
 
-@pytest.mark.parametrize('name', ['bands', 'Info.plist'])
-def test_backup_changed_during_the_run_fails_the_entry_and_stops(bundle, dest, name):
+def rewrite_in_place(path):
+    with open(path, 'r+b') as file:
+        file.write(file.read(1))
+
+
+@pytest.mark.parametrize('change', [
+    lambda bundle: rewrite_in_place(bundle / 'bands/0'),
+    lambda bundle: (bundle / 'bands/fff').touch(),
+    lambda bundle: (bundle / 'bands/0').unlink(),
+    lambda bundle: os.utime(bundle / 'bands'),
+    lambda bundle: os.utime(bundle / 'Info.plist'),
+])
+def test_backup_changed_during_the_run_fails_the_entry_and_stops(bundle, dest, change):
     mounts = Path('/proc/mounts').read_text()
-    with closing(extract(bundle, dest, PASSWORD)) as run:
+    with closing(extract(bundle, dest, PASSWORD, check_interval=0)) as run:
         next(run)
-        os.utime(bundle / name)
+        change(bundle)
         with pytest.raises(BackupChanged, match='^backup changed while reading$'):
             next(run)
         assert Path('/proc/mounts').read_text() == mounts
@@ -107,13 +121,47 @@ def test_backup_changed_during_the_run_fails_the_entry_and_stops(bundle, dest, n
     ]
 
 
-def test_backup_changed_after_the_last_entry_fails_the_run(bundle, dest):
-    with closing(extract(bundle, dest, PASSWORD)) as run:
-        for _ in range(4):
-            next(run)
-        os.utime(bundle / 'bands')
-        with pytest.raises(BackupChanged):
-            next(run)
+def test_nothing_is_verified_that_was_read_since_the_last_check(bundle, dest, monkeypatch):
+    def verify_and_change(entry, out, second):
+        result = verify(entry, out, second)
+        rewrite_in_place(bundle / 'bands/0')
+        return result
+
+    # the run gives no other chance to change the backup between two checks
+    monkeypatch.setattr(extract_module, 'verify', verify_and_change)
+    found = []
+    with pytest.raises(BackupChanged):
+        found.extend(extract(bundle, dest, PASSWORD))
+    assert found == []
+    assert [record['status'] for record in records(dest)] == ['failed'] * 4
+
+
+def test_backup_changed_while_a_rerun_skips_everything_fails_the_run(bundle, dest, monkeypatch):
+    list(extract(bundle, dest, PASSWORD))
+
+    def walk_and_change(snapshots, exclude):
+        yield from walk(snapshots, exclude)
+        rewrite_in_place(bundle / 'bands/0')
+
+    # as above
+    monkeypatch.setattr(extract_module, 'walk', walk_and_change)
+    with pytest.raises(BackupChanged):
+        list(extract(bundle, dest, PASSWORD))
+
+
+@pytest.mark.parametrize('name', ['absent', 'folder', 'file'])
+def test_path_without_a_bundle_is_reported_as_such(tmp_path, dest, name):
+    (tmp_path / 'folder').mkdir()
+    (tmp_path / 'file').touch()
+    with pytest.raises(NotABundle):
+        list(extract(tmp_path / name, dest, PASSWORD))
+    assert not dest.exists()
+
+
+def test_bundle_without_bands_is_reported_as_such(bundle, dest):
+    shutil.rmtree(bundle / 'bands')
+    with pytest.raises(NotABundle):
+        list(extract(bundle, dest, PASSWORD))
 
 
 @needs_real_backup
