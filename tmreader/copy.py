@@ -93,6 +93,12 @@ def copy_entry(entry: Entry, path: Path) -> Path:
     return path
 
 
+def written_paths(entry: Entry, path: Path) -> list[Path]:
+    """What copying an entry to a path may replace or remove: that path, and its sidecar if it can have one."""
+    can_have_sidecar = stat.S_ISDIR(_status(entry).st_mode) or _has_xattrs(entry)
+    return [path, sidecar_path(path)] if can_have_sidecar else [path]
+
+
 def _status(entry):
     if entry.error:
         raise entry.error
@@ -173,16 +179,16 @@ def _claim(parent, name, original, has_sidecar, taken):
     for candidate in _candidates(name):
         path = parent / candidate
         # no path holds a NUL, so this cannot be mistaken for a reserved one
-        folder = None if original is None else f'{original}\0{_key(path)}'
+        folder = None if original is None else f'{original}\0{path_key(path)}'
         if folder in taken:
             break
-        if _key(path) not in taken and not (has_sidecar and _key(sidecar_path(path)) in taken):
+        if path_key(path) not in taken and not (has_sidecar and path_key(sidecar_path(path)) in taken):
             break
-    taken.add(_key(path))
+    taken.add(path_key(path))
     if folder:
         taken.add(folder)
     if has_sidecar:
-        taken.add(_key(sidecar_path(path)))
+        taken.add(path_key(sidecar_path(path)))
     return path
 
 
@@ -199,7 +205,7 @@ def _candidates(name):
         yield f'{stem}~{hashlib.sha256(os.fsencode(hashed)).hexdigest()[:8]}'
 
 
-def _key(path):
+def path_key(path: Path | str) -> str:
     """What two paths share if a destination could take them for the same."""
     return unicodedata.normalize('NFC', unicodedata.normalize('NFC', str(path)).casefold())
 
