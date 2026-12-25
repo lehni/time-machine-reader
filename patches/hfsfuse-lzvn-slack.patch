@@ -1,5 +1,5 @@
 diff --git a/lib/libhfsuser/decmpfs.c b/lib/libhfsuser/decmpfs.c
-index 83e984a..28fa07d 100644
+index 83e984a..c78385a 100644
 --- a/lib/libhfsuser/decmpfs.c
 +++ b/lib/libhfsuser/decmpfs.c
 @@ -101,7 +101,15 @@ int hfs_decmpfs_decompress(uint8_t type, unsigned char* decompressed_buf, size_t
@@ -19,3 +19,38 @@ index 83e984a..28fa07d 100644
  		return 0;
  	}
  #endif
+@@ -386,10 +394,11 @@ int hfs_decmpfs_lookup(hfs_volume* vol, hfs_file_record_t* file, struct hfs_decm
+ 	hfslib_make_attribute_key(file->cnid,0,strlen("com.apple.decmpfs"),u"com.apple.decmpfs",&attrkey);
+ 	hfs_attribute_record_t attr;
+ 	unsigned char* buf = NULL;
++	// the flag says that the content is in the attribute, so without it this is not just an empty file
+ 	if(hfslib_find_attribute_record_with_key(vol,&attrkey,&attr,(void*)&buf,NULL))
+-		return 1;
++		return -EIO;
+ 
+-	// if this is a zlib, lzvn, or lzfse compressed file and hfsfuse wasn't built with these libraries, continue to treat it as a zero-length file
++	// if this is a zlib, lzvn, or lzfse compressed file and hfsfuse wasn't built with these libraries, opening it fails
+ 	// the com.apple.decmpfs xattr may still be inspected directly to access the compressed data
+ 	if(attr.type != HFS_ATTR_INLINE_DATA || !hfs_decmpfs_parse_record(h,attr.inline_record.length,buf)) {
+ 		free(buf);
+diff --git a/lib/libhfsuser/file.c b/lib/libhfsuser/file.c
+index 1283bfc..8585260 100644
+--- a/lib/libhfsuser/file.c
++++ b/lib/libhfsuser/file.c
+@@ -53,7 +53,15 @@ struct hfs_file* hfs_file_open(hfs_volume* vol, hfs_catalog_keyed_record_t* rec,
+ 	struct hfs_decmpfs_header h;
+ 	uint32_t inlinelength;
+ 	unsigned char* inlinedata;
+-	if(fork == HFS_DATAFORK && !hfs_decmpfs_lookup(vol,&rec->file,&h,&inlinelength,&inlinedata)) {
++	// 1 if the file is not compressed, negative if it is but cannot be read
++	int lookup = fork == HFS_DATAFORK ? hfs_decmpfs_lookup(vol,&rec->file,&h,&inlinelength,&inlinedata) : 1;
++	if(lookup < 0) {
++		err = lookup;
++		pthread_mutex_destroy(&f->read_mutex);
++		free(f);
++		goto error;
++	}
++	if(!lookup) {
+ 		f->logical_size = h.logical_size;
+ 		f->decmpfs = hfs_decmpfs_create_context(vol,rec->file.cnid,inlinelength,inlinedata,&err);
+ 		free(inlinedata);

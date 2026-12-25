@@ -38,7 +38,7 @@ class Result:
 
 
 class SecondReader(Protocol):
-    """Reads files independently of the file system that they were copied from."""
+    """Checks what the file system program made of a file, as far as there is another way to read it."""
 
     def read(self, entry: Entry) -> bytes | None:
         """The content of a compressed file, or None if its compression type is not known."""
@@ -56,6 +56,7 @@ def verify(entry: Entry, out: Path, second: SecondReader) -> Result:
         if entry.error:
             raise entry.error
         kind = stat.S_IFMT(entry.source.lstat().st_mode)
+        _require(kind in (stat.S_IFREG, stat.S_IFDIR, stat.S_IFLNK), 'it is no file, folder or symlink')
         _require(stat.S_IFMT(out.lstat().st_mode) == kind, 'the copy is of another kind')
         result = Result('verified')
         if stat.S_ISREG(kind):
@@ -107,7 +108,11 @@ class HfsSecondReader:
 
 
 class ApfsSecondReader:
-    """Decodes the stored data of compressed files, as apfs-fuse returns it, with libfmos and zlib."""
+    """Decodes compressed files again from their stored data, which still comes from apfs-fuse.
+
+    The LZVN and LZFSE decoders are other ones, from libfmos. For zlib both use the same library, so
+    this only checks how apfs-fuse finds and joins the chunks.
+    """
 
     def read(self, entry: Entry) -> bytes | None:
         kind, size, data = _read_compression(entry)
@@ -125,8 +130,8 @@ def _require(condition, reason):
 
 def _verify_content(entry, out, second):
     compressed = is_compressed(entry.source, entry.snapshot.xattr_prefix)
-    # hfsfuse returns too little, without an error, if it cannot decode a file; the size that
-    # stat() tells is no proof then, as the kernel lowers it after such a read
+    # hfsfuse returns too little, without an error, if it cannot read or decode a chunk; for a
+    # moment stat() then tells that length too, so the copying before would hide it
     expected_size = _read_compression(entry)[1] if compressed else entry.source.stat().st_size
     size, digest = _hash(entry.source)
     _require(size == expected_size, 'the source does not have its full length')

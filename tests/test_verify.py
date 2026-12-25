@@ -9,9 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from damaged_bundle import DamagedBundle, served_bundle
+from damaged_bundle import DamagedBundle, raises_io_error, served_bundle
 from tmreader import verify as verify_module
-from tmreader.copy import copy_entry, reserve
+from tmreader.copy import copy_entry, pack_metadata, read_metadata, reserve
 from tmreader.readers import Snapshot, mount_apfs, mount_hfs, read_apfs_fork, read_apfs_xattr, read_hfs_fork
 from tmreader.unlock import Bundle
 from tmreader.verify import ApfsSecondReader, HfsSecondReader, verify
@@ -182,6 +182,25 @@ def test_unreadable_block_of_a_compressed_hfs_file_is_failed(tmp_path, position)
             second.read(entry)
 
 
+def test_compressed_hfs_file_whose_attribute_is_not_found_is_failed(tmp_path):
+    with hfs_volume() as (root, _):
+        identifier = (root / 'comp/ditto/big.txt').stat().st_ino
+    name = 'com.apple.decmpfs'
+    key = struct.pack('>IIH', identifier, 0, len(name)) + name.encode('utf-16-be')
+    bundle = DamagedBundle(FIXTURES / HFS, 'test-pass')
+    for offset in bundle.find(key):
+        bundle.replaced[offset + len(key) - 1] = ord('t')
+    with hfs_volume(bundle) as (root, second):
+        entry = hfs_entry(root, 'comp/ditto/big.txt')
+        # only the flag in the catalog still tells that it is not just an empty file with a fork
+        out = tmp_path / 'big.txt'
+        out.touch()
+        out.with_name('._big.txt').write_bytes(pack_metadata(*read_metadata(entry)))
+        assert verify(entry, out, second).status == 'failed'
+        with raises_io_error():
+            copy(entry, tmp_path / 'dest')
+
+
 def test_too_low_block_count_of_a_compressed_apfs_file_is_failed(tmp_path):
     bundle = DamagedBundle(FIXTURES / APFS, 'test-pass')
     with apfs_volume(bundle) as (root, _):
@@ -236,6 +255,13 @@ def test_symlink_is_verified_if_it_has_the_same_target(tmp_path):
         out.unlink()
         out.symlink_to('elsewhere')
         assert verify(entry, out, second).status == 'failed'
+
+
+def test_other_kinds_are_failed(tmp_path):
+    os.mkfifo(tmp_path / 'source')
+    os.mkfifo(tmp_path / 'out')
+    result = verify(hfs_entry(tmp_path, 'source'), tmp_path / 'out', ApfsSecondReader())
+    assert result.status == 'failed'
 
 
 def test_entry_that_could_not_be_read_is_failed(tmp_path):
