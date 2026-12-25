@@ -47,7 +47,7 @@ def hfs_snapshots(image: Path) -> Iterator[Snapshot]:
         # the signature in the volume header
         file.seek(1024)
         case_sensitive = file.read(2) == b'HX'
-    with _mounted_hfs(image) as root:
+    with mount_hfs(image) as root:
         for folder in _snapshot_folders(root):
             yield Snapshot(
                 fs='hfs',
@@ -56,18 +56,19 @@ def hfs_snapshots(image: Path) -> Iterator[Snapshot]:
                 volumes=_volume_folders(folder),
                 case_sensitive=case_sensitive,
                 xattr_prefix='user.',
-                read_fork=_read_hfs_fork,
+                read_fork=read_hfs_fork,
             )
 
 
 def hfs_snapshot_ids(image: Path) -> list[str]:
     """The `machine/date` of each snapshot, in the order of `hfs_snapshots()`."""
-    with _mounted_hfs(image) as root:
+    with mount_hfs(image) as root:
         return [f'{folder.parent.name}/{folder.name}' for folder in _snapshot_folders(root)]
 
 
 @contextmanager
-def _mounted_hfs(image):
+def mount_hfs(image: Path):
+    """Mount a volume, and yield its root folder."""
     with tempfile.TemporaryDirectory() as mount:
         # returns once mounted, leaving hfsfuse running in the background; its ublio layer
         # would hide read errors and return wrong bytes
@@ -95,15 +96,16 @@ def _volume_folders(folder):
     return {volume.name: volume for volume in sorted(folder.iterdir()) if volume.is_dir()}
 
 
+def is_compressed(path: Path, xattr_prefix: str) -> bool:
+    return f'{xattr_prefix}com.apple.decmpfs' in os.listxattr(path, follow_symlinks=False)
+
+
 def _may_have_fork(path, xattr_prefix):
     # the fork of a compressed file only stores its content
-    return (
-        stat.S_ISREG(path.lstat().st_mode)
-        and f'{xattr_prefix}com.apple.decmpfs' not in os.listxattr(path, follow_symlinks=False)
-    )
+    return stat.S_ISREG(path.lstat().st_mode) and not is_compressed(path, xattr_prefix)
 
 
-def _read_hfs_fork(path):
+def read_hfs_fork(path: Path) -> bytes:
     # hfsfuse makes `..rsrc` a directory for anything but a regular file
     if not _may_have_fork(path, 'user.'):
         return b''

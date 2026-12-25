@@ -50,7 +50,7 @@ def copy_entry(entry: Entry, path: Path) -> Path:
     """
     status = _status(entry)
     is_folder = stat.S_ISDIR(status.st_mode)
-    metadata = _read_metadata(entry)
+    metadata = pack_metadata(*read_metadata(entry))
     times = status.st_mtime_ns, status.st_mtime_ns
     _make_parents(path, depth=len(entry.relpath.split('/')) + 2)
 
@@ -59,7 +59,7 @@ def copy_entry(entry: Entry, path: Path) -> Path:
         code = errno.EEXIST if is_folder else errno.EISDIR
         raise OSError(code, 'something of another kind is in the way', str(path))
 
-    sidecar = _sidecar(path)
+    sidecar = sidecar_path(path)
     with _keeping_mtime(path.parent), _temporary_folder(path.parent) as temporary:
         copy = temporary / 'copy'
         if stat.S_ISLNK(status.st_mode):
@@ -135,8 +135,8 @@ def _has_xattrs(entry):
     return any(_xattrs(entry))
 
 
-def _read_metadata(entry):
-    """The content of the `._` file of an entry, or None if it has no metadata."""
+def read_metadata(entry: Entry) -> tuple[bytes, bytes, dict[str, bytes]]:
+    """The Finder info, the resource fork and the other attributes to preserve."""
     snapshot = entry.snapshot
     finder_info = b''
     xattrs = {}
@@ -155,7 +155,11 @@ def _read_metadata(entry):
             finder_info = value
         else:
             xattrs[plain] = value
-    resource_fork = snapshot.read_fork(entry.source)
+    return finder_info, snapshot.read_fork(entry.source), xattrs
+
+
+def pack_metadata(finder_info: bytes, resource_fork: bytes, xattrs: dict[str, bytes]) -> bytes | None:
+    """The content of the `._` file of an entry, or None if it needs none."""
     if finder_info or resource_fork or xattrs:
         return pack(finder_info, resource_fork, xattrs)
 
@@ -172,13 +176,13 @@ def _claim(parent, name, original, has_sidecar, taken):
         folder = None if original is None else f'{original}\0{_key(path)}'
         if folder in taken:
             break
-        if _key(path) not in taken and not (has_sidecar and _key(_sidecar(path)) in taken):
+        if _key(path) not in taken and not (has_sidecar and _key(sidecar_path(path)) in taken):
             break
     taken.add(_key(path))
     if folder:
         taken.add(folder)
     if has_sidecar:
-        taken.add(_key(_sidecar(path)))
+        taken.add(_key(sidecar_path(path)))
     return path
 
 
@@ -200,7 +204,7 @@ def _key(path):
     return unicodedata.normalize('NFC', unicodedata.normalize('NFC', str(path)).casefold())
 
 
-def _sidecar(path):
+def sidecar_path(path: Path) -> Path:
     return path.with_name(f'._{path.name}')
 
 
