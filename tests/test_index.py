@@ -144,6 +144,17 @@ def test_replaced_or_shortened_output_is_not_done(make, dest):
     assert not is_done(item, dest)
 
 
+def test_absent_sidecar_is_not_done_and_written_again(make, dest):
+    item = make('file', xattr=b'value')
+    run([item], dest)
+    sidecar = dest / 'Host/latest/HD/._file'
+    before = sidecar.read_bytes()
+    sidecar.unlink()
+    assert run([item], dest) == [('file', 'verified')]
+    assert sidecar.read_bytes() == before
+    assert run([item], dest) == [None]
+
+
 def test_folder_replaced_by_an_empty_file_is_not_done(source, dest):
     (source / 'dir').mkdir()
     item = entry(source / 'dir')

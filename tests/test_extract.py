@@ -150,6 +150,23 @@ def test_wrong_password_leaves_the_destination_alone(dest):
     assert not dest.exists()
 
 
+@pytest.mark.parametrize('step, output', [('copy_entry', None), ('verify', 'Host/latest/HD/dir/inside.txt')])
+def test_unexpected_error_of_a_library_fails_only_its_entry(dest, monkeypatch, step, output):
+    real = getattr(extract_module, step)
+
+    # stands in for damage that a library does not expect, which cannot be made up
+    def fail(entry, *args):
+        if entry.source.name == 'inside.txt':
+            raise RuntimeError('unexpected')
+        return real(entry, *args)
+
+    monkeypatch.setattr(extract_module, step, fail)
+    found = {entry.relpath: result.status for entry, result in extract(BUNDLE, dest, PASSWORD)}
+    assert found == {'dir': 'verified', 'dir/bigrsrc': 'verified', 'dir/inside.txt': 'failed', 'gone.txt': 'verified'}
+    record, = (record for record in records(dest) if record['status'] == 'failed')
+    assert (record['output'], record['reason']) == (output, "RuntimeError('unexpected')")
+
+
 def rewrite_in_place(path):
     with open(path, 'r+b') as file:
         file.write(file.read(1))

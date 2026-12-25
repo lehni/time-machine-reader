@@ -22,8 +22,8 @@ TEMPORARY_COPY, TEMPORARY_SIDECAR = 'copy', 'sidecar'
 # what a name can have, so that the `._` of its sidecar still fits
 NAME_LIMIT = 255 - len('._')
 # how the file system stores compression and symlinks, ACLs and HFS+ links, the bookkeeping of
-# Time Machine, and what hfsfuse adds of its own
-SKIPPED_XATTRS = 'com.apple.decmpfs', 'com.apple.fs.symlink'
+# Time Machine, what macOS notes about the program that wrote a file, and what hfsfuse adds of its own
+SKIPPED_XATTRS = 'com.apple.decmpfs', 'com.apple.fs.symlink', 'com.apple.provenance'
 SKIPPED_XATTR_PREFIXES = 'com.apple.system.', 'com.apple.timemachine.private.', 'hfsfuse.'
 
 
@@ -53,7 +53,9 @@ def copy_entry(entry: Entry, path: Path) -> Path:
     Metadata goes into a `._` file next to it. On failure, no partial or temporary file remains.
     """
     status = _status(entry)
-    is_folder = stat.S_ISDIR(status.st_mode)
+    is_folder, is_link = stat.S_ISDIR(status.st_mode), stat.S_ISLNK(status.st_mode)
+    # the copies belong to root, so nothing may run as their owner
+    permissions = stat.S_IMODE(status.st_mode) & ~(stat.S_ISUID | stat.S_ISGID)
     metadata = pack_metadata(*read_metadata(entry))
     times = status.st_mtime_ns, status.st_mtime_ns
     _make_parents(path, depth=len(entry.relpath.split('/')) + 2)
@@ -66,16 +68,19 @@ def copy_entry(entry: Entry, path: Path) -> Path:
     sidecar = sidecar_path(path)
     with _keeping_mtime(path.parent), _temporary_folder(path.parent) as temporary:
         copy, new_sidecar = temporary / TEMPORARY_COPY, temporary / TEMPORARY_SIDECAR
-        if stat.S_ISLNK(status.st_mode):
+        if is_link:
             os.symlink(os.readlink(entry.source), copy)
         elif not is_folder:
             shutil.copyfile(entry.source, copy)
-            os.chmod(copy, stat.S_IMODE(status.st_mode))
+            os.chmod(copy, permissions)
         if not is_folder:
             os.utime(copy, ns=times, follow_symlinks=False)
         try:
             if metadata is not None:
                 new_sidecar.write_bytes(metadata)
+                # those of a symlink mean nothing
+                if not is_link:
+                    os.chmod(new_sidecar, permissions | stat.S_IRUSR | stat.S_IWUSR)
                 os.replace(new_sidecar, sidecar)
             if not is_folder:
                 os.replace(copy, path)
@@ -92,7 +97,7 @@ def copy_entry(entry: Entry, path: Path) -> Path:
 
     if is_folder:
         # it has to stay writable for what it holds
-        os.chmod(path, stat.S_IMODE(status.st_mode) | stat.S_IRWXU)
+        os.chmod(path, permissions | stat.S_IRWXU)
         os.utime(path, ns=times)
     return path
 

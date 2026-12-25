@@ -1,16 +1,20 @@
+import errno
 import hashlib
 import json
+import os
 import random
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path
 
 import pytest
 
 from damaged_bundle import DamagedBundle, raises_io_error, served_bundle
+from tmreader import readers
 from tmreader.image import serve
 from tmreader.partition import find_partition
 from tmreader.readers import NotTimeMachine, hfs_snapshot_ids, hfs_snapshots, mount_hfs
 from tmreader.unlock import Bundle
+from tmreader.walk import walk
 
 FIXTURES = Path(__file__).parent / 'fixtures'
 EXPECTED = json.loads((FIXTURES / 'expected.json').read_text())
@@ -160,3 +164,57 @@ def test_mount_is_gone_after_the_last_snapshot():
         roots = [s.volumes['HD'].parents[3] for s in hfs_snapshots(image)]
         mounts = Path('/proc/mounts').read_text()
     assert not any(str(root) in mounts or root.exists() for root in roots)
+
+
+@pytest.fixture
+def laid_out(tmp_path, monkeypatch):
+    """Yields a folder that stands for the mounted volume, as no image here has folders without a proper status."""
+    monkeypatch.setattr(readers, 'mount_hfs', lambda image: nullcontext(tmp_path))
+    for date in (NEWER, OLDER):
+        folder = tmp_path / 'Backups.backupdb/Host' / date / 'HD'
+        folder.mkdir(parents=True)
+        (folder / 'file').touch()
+    return tmp_path / 'Backups.backupdb'
+
+
+def damage(path, how, monkeypatch):
+    if how == 'unknown kind':
+        path.rename(path.with_name('moved.inProgress'))
+        os.mkfifo(path)
+        return
+    real = os.stat
+
+    def stat(target, **options):
+        if target == path:
+            raise OSError(errno.ENOENT, 'No such file or directory', str(path))
+        return real(target, **options)
+
+    monkeypatch.setattr(os, 'stat', stat)
+
+
+@pytest.mark.parametrize('how', ['unknown kind', 'no status'])
+@pytest.mark.parametrize('name', ['Host', f'Host/{NEWER}'])
+def test_machine_or_snapshot_that_cannot_be_read_is_an_error(laid_out, monkeypatch, name, how):
+    damage(laid_out / name, how, monkeypatch)
+    for read in (hfs_snapshot_ids, lambda image: next(hfs_snapshots(image))):
+        with pytest.raises(OSError, match=name):
+            read(FIXTURES / 'lzvn.dmg')
+
+
+@pytest.mark.parametrize('how', ['unknown kind', 'no status'])
+def test_volume_that_cannot_be_read_is_an_entry_with_the_error(laid_out, monkeypatch, how):
+    damage(laid_out / 'Host' / NEWER / 'HD', how, monkeypatch)
+    entries = list(walk(hfs_snapshots(FIXTURES / 'lzvn.dmg'), []))
+    found = [(e.section, e.volume, e.relpath, e.snapshot.date, bool(e.error)) for e in entries if e.volume == 'HD']
+    assert found == [('latest', 'HD', '', NEWER, True), ('latest', 'HD', 'file', OLDER, False)]
+
+
+def test_loose_files_symlinks_and_incomplete_snapshots_are_ignored(laid_out, monkeypatch):
+    for folder in (laid_out, laid_out / 'Host', laid_out / 'Host' / NEWER):
+        (folder / 'loose').touch()
+        (folder / 'link').symlink_to(laid_out / 'Host')
+    incomplete = laid_out / 'Host/2026-03-01-000000.inProgress'
+    incomplete.mkdir()
+    damage(incomplete, 'no status', monkeypatch)
+    snapshots = list(hfs_snapshots(FIXTURES / 'lzvn.dmg'))
+    assert [(snapshot.date, list(snapshot.volumes)) for snapshot in snapshots] == [(NEWER, ['HD']), (OLDER, ['HD'])]

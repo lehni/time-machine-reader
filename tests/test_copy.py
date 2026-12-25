@@ -111,8 +111,8 @@ def test_resource_fork_of_a_file_with_an_empty_data_fork_round_trips(dest):
     assert out.read_bytes() == b''
     finder_info, fork, xattrs = unpack(out.with_name('._rsrconly').read_bytes())
     assert (finder_info, fork) == (bytes(32), b'FONTDATA' * 500)
-    # neither the fork as an attribute nor what hfsfuse adds of its own
-    assert set(xattrs) <= {'com.apple.provenance'}
+    # neither the fork as an attribute, nor what macOS and hfsfuse add of their own
+    assert xattrs == {}
 
 
 @pytest.mark.parametrize('kind', ['file', 'folder'])
@@ -120,12 +120,43 @@ def test_attributes_and_finder_info_go_into_the_sidecar(source, dest, kind):
     path = make(source / 'item') if kind == 'file' else folder(source / 'item')
     os.setxattr(path, 'user.com.apple.FinderInfo', FINDER_INFO)
     os.setxattr(path, 'user.com.apple.quarantine', b'q')
-    for name in ('com.apple.decmpfs', 'com.apple.ResourceFork', 'com.apple.fs.symlink',
+    for name in ('com.apple.decmpfs', 'com.apple.ResourceFork', 'com.apple.fs.symlink', 'com.apple.provenance',
                  'com.apple.system.Security', 'com.apple.timemachine.private.directorycompletiondate',
                  'hfsfuse.record.date_created'):
         os.setxattr(path, f'user.{name}', b'internal')
     out = copy(entry(path), dest, set())
     assert unpack(out.with_name('._item').read_bytes()) == (FINDER_INFO, b'', {'com.apple.quarantine': b'q'})
+
+
+@pytest.mark.parametrize('kind', ['file', 'folder'])
+def test_copy_never_runs_as_its_owner(source, dest, kind):
+    path = make(source / 'item') if kind == 'file' else folder(source / 'item')
+    path.chmod(0o6755)
+    out = copy(entry(path), dest, set())
+    assert stat.S_IMODE(out.stat().st_mode) == 0o755
+
+
+@pytest.mark.parametrize('kind, mode, expected', [
+    ('file', 0o600, 0o600),
+    ('file', 0o440, 0o640),
+    ('file', 0o4755, 0o755),
+    ('folder', 0o700, 0o700),
+])
+def test_sidecar_has_the_permissions_of_what_it_describes(source, dest, kind, mode, expected):
+    path = make(source / 'item') if kind == 'file' else folder(source / 'item')
+    os.setxattr(path, 'user.note', b'n')
+    path.chmod(mode)
+    out = copy(entry(path), dest, set())
+    assert stat.S_IMODE(out.with_name('._item').stat().st_mode) == expected
+
+
+def test_sidecar_of_a_symlink_is_not_writable_by_all(source, dest):
+    link = source / 'link'
+    link.symlink_to('nowhere')
+    # Linux gives symlinks no other attributes
+    os.setxattr(link, 'trusted.note', b'n', follow_symlinks=False)
+    out = copy(entry(link), dest, set())
+    assert stat.S_IMODE(out.with_name('._link').stat().st_mode) == 0o644
 
 
 def test_attributes_of_the_file_system_alone_make_no_sidecar(source, dest):

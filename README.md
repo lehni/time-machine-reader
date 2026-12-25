@@ -25,6 +25,11 @@ Then, with no backup running to that bundle:
 
 FUSE needs the device, the capability and the AppArmor option. The container has no network.
 
+**Memory:** about 2 GB per million files in the backup. This was measured with tracemalloc, not at real
+scale.
+
+**Space:** the destination needs room for a full copy of every hard-linked file and for sparse files in full.
+
 **The destination must be outside the bundle.** The tool refuses one inside it, but cannot notice that in Docker, where
 the two are separate mounts.
 
@@ -34,6 +39,8 @@ the two are separate mounts.
   use `docker run -i` without `-t` for that.
 - `--exclude` skips the paths that match, and all below them. Patterns apply to the whole path in a volume, such as
   `Users/*/Library`; `*` also matches `/`. They are **case-sensitive**, also for volumes that are not.
+
+There is no progress output for the first minute, or while it skips what an earlier run verified.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -53,7 +60,8 @@ the two are separate mounts.
 - `deleted` is what only older backups hold, each path in its newest version.
 - What is at or below a path that the newest backup cannot list is taken from older ones, into `latest`. But **a file
   whose content is unreadable in the newest backup is not replaced by an older copy**: it is listed as failed.
-- Names that are too long, or that differ only in case or Unicode normalization, get a hash suffix.
+- Names that are too long, or that differ only in case or Unicode normalization, get a hash suffix. So do names that
+  clash with a `._name` file, such as when the backup holds a real file `._x` next to `x`.
 - `index.jsonl` starts with the list of backups. Then it has a line for each entry, with its original and new path,
   SHA-256 and status. If there are several for the same entry, the last one counts.
 
@@ -62,8 +70,12 @@ the two are separate mounts.
 Content, modification times, permissions, symlinks, resource forks, Finder info and other extended attributes. The last
 three go into AppleDouble files (`._name`) next to the copy, which macOS understands.
 
-**Not preserved: ownership and ACLs**, hard links (each name gets its own copy), sparse files (holes are written as
-zeros), and the compression of compressed files.
+**Not preserved: ownership and ACLs**, setuid and setgid bits, hard links (each name gets its own copy), sparse files
+(holes are written as zeros), the compression of compressed files, `com.apple.provenance`, and on HFS+ the attributes of
+symlinks.
+
+**The copies belong to root but keep their original permissions**, so other users, also over SMB, may not be able to read
+them. Change the owner afterwards if needed.
 
 ## What "verified" means
 
@@ -80,7 +92,7 @@ answer these reads from its cache in memory, so they do not prove what is on the
 ## Running it again
 
 The same command continues an interrupted run, and tries again what failed. It skips what is verified, if the copy still
-has the same kind and size.
+has the same kind and size, and its `._name` file is still there.
 
 - **Damage to a copy that keeps its size is not detected** by that. Compare with the SHA-256 in the index if in doubt.
 - Nothing is flushed to disk explicitly (**no fsync**). After a power loss, the index can list copies that did not fully
@@ -88,6 +100,8 @@ has the same kind and size.
 - Each start removes the temporary `.tm-reader-*` folders that a killed run left in the destination.
 - A run that is stopped just while it mounts something may leave that mount behind. In Docker it is gone once the
   container exits.
+- An entry whose path is taken by the verified copy of another one stays `failed` in every run. Choose a new destination
+  to get it.
 - A destination belongs to one list of backups. Once Time Machine added or removed one, choose a new destination.
 - If the backup changes during a run, the run stops, and what it read since the last check (at most every minute) counts
   as failed.
@@ -102,6 +116,12 @@ from pinned commits with the fixes in `patches/`. libfshfs and libfmos are the s
 
 `./test.sh` builds the image and runs the tests in it. Arguments go to pytest.
 
+**The tests that extract an APFS backup need a real one** in `fixtures-local/TM.sparsebundle`, which is not in the
+repository. Without it they are skipped, and `./test.sh` does not cover the extraction of APFS backups.
+
 ## License
 
-MIT, see [LICENSE](LICENSE). hfsfuse, apfs-fuse and the libraries have their own licenses.
+MIT, see [LICENSE](LICENSE), except for `patches/apfs-fuse-xattr-slices.patch`: it changes apfs-fuse, and is under the
+license of that, GPL-2.0-or-later. The files that the hfsfuse patch changes are MIT too.
+
+The Docker image also contains hfsfuse, apfs-fuse and libraries, which have their own licenses.

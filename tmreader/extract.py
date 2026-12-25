@@ -65,6 +65,7 @@ def extract_entry(
 
     Returns its copy, if there is one, and the result. `taken` is that of `reserve()`.
     """
+    copy = None
     try:
         # also for what is done, so that the others get the same paths as before
         path = reserve(entry, dest, taken)
@@ -72,10 +73,13 @@ def extract_entry(
             return None
         if not index.claim(entry, path):
             return None, Result('failed', reason=f'the verified copy of another original is in the way: {path}')
-        copy_entry(entry, path)
+        copy = copy_entry(entry, path)
+        return copy, verify(entry, copy, second)
     except OSError as error:
-        return None, Result('failed', reason=str(error))
-    return path, verify(entry, path, second)
+        return copy, Result('failed', reason=str(error))
+    except Exception as error:
+        # whatever a library makes of one damaged entry must not end the run
+        return copy, Result('failed', reason=repr(error))
 
 
 @contextmanager

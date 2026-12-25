@@ -1,5 +1,6 @@
 """Read the backup snapshots of a partition through the FUSE file system that understands it."""
 
+import errno
 import os
 import pty
 import re
@@ -85,9 +86,9 @@ def _snapshot_folders(root):
         raise NotTimeMachine('the volume has no Backups.backupdb folder')
     folders = [
         folder
-        for machine in backups.iterdir() if machine.is_dir()
+        for machine in backups.iterdir() if _is_folder(machine)
         for folder in machine.iterdir()
-        if folder.is_dir() and folder.name != 'Latest' and not folder.name.endswith('.inProgress')
+        if folder.name != 'Latest' and not folder.name.endswith('.inProgress') and _is_folder(folder)
     ]
     if not folders:
         raise NotTimeMachine('the volume has no complete Time Machine snapshot')
@@ -95,7 +96,27 @@ def _snapshot_folders(root):
 
 
 def _volume_folders(folder):
-    return {volume.name: volume for volume in sorted(folder.iterdir()) if volume.is_dir()}
+    """The volumes of a snapshot, also those that cannot be read, which `walk()` reports."""
+    volumes = {}
+    for path in sorted(folder.iterdir()):
+        try:
+            is_volume = _is_folder(path)
+        except OSError:
+            is_volume = True
+        if is_volume:
+            volumes[path.name] = path
+    return volumes
+
+
+def _is_folder(path):
+    """Whether a path is a folder, or else a loose file or symlink.
+
+    Anything else is an error, as skipping it would pass off an older snapshot as the latest.
+    """
+    kind = stat.S_IFMT(path.lstat().st_mode)
+    if kind not in (stat.S_IFREG, stat.S_IFDIR, stat.S_IFLNK):
+        raise OSError(errno.EIO, 'is no file, folder or symlink', str(path))
+    return kind == stat.S_IFDIR
 
 
 def is_compressed(path: Path, xattr_prefix: str) -> bool:

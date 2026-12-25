@@ -79,6 +79,8 @@ def _scan(path, relpath, patterns, ancestors=()):
                 raise OSError(errno.ELOOP, 'the folder contains itself', str(path))
             ancestors = *ancestors, identity
             names = sorted(os.listdir(path))
+        elif not relpath:
+            raise NotADirectoryError(errno.ENOTDIR, 'the volume is no folder', str(path))
     except OSError as exception:
         error = exception
     # the root folder of a volume is only of interest if it fails

@@ -34,7 +34,7 @@ class Index:
 
     def __init__(self, dest: Path, snapshot_ids: list[str]):
         self._dest = Path(dest)
-        # the size, time and output of the entries that are verified
+        # the size, time and output of the entries that are verified, and whether they have a sidecar
         self._verified = {}
         # for each output and sidecar, the entry verified there last, and its output, until another
         # copy is written there
@@ -64,13 +64,15 @@ class Index:
         key = _entry_key(entry)
         if key not in self._verified:
             return False
-        size, mtime, output = self._verified[key]
+        size, mtime, output, has_sidecar = self._verified[key]
         status = entry.source.lstat()
         if (_size(status), status.st_mtime_ns) != (size, mtime) or self._owners.get(path_key(output)) != (key, output):
             return False
         try:
             copy = (self._dest / output).lstat()
         except (FileNotFoundError, NotADirectoryError):
+            return False
+        if has_sidecar and not os.path.lexists(sidecar_path(self._dest / output)):
             return False
         return (stat.S_IFMT(copy.st_mode), _size(copy)) == (stat.S_IFMT(status.st_mode), size)
 
@@ -175,7 +177,7 @@ class Index:
         if record['sidecar']:
             written.append(path_key(sidecar_path(Path(output))))
         if record['status'] == 'verified':
-            self._verified[key] = record['size'], record['mtime'], output
+            self._verified[key] = record['size'], record['mtime'], output, record['sidecar']
             self._owners.update(dict.fromkeys(written, (key, output)))
         else:
             self._verified.pop(key, None)
