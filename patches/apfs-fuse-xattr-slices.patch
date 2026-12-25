@@ -175,6 +175,41 @@ index c517ece..0145abe 100644
  	bool GetIterator(BTreeIterator &it, const void *key, size_t key_size, BTCompareFunc func, void *context);
  	bool GetIteratorBegin(BTreeIterator &it);
  
+diff --git a/ApfsLib/Decmpfs.cpp b/ApfsLib/Decmpfs.cpp
+index b59d72b..9ae8888 100644
+--- a/ApfsLib/Decmpfs.cpp
++++ b/ApfsLib/Decmpfs.cpp
+@@ -236,9 +236,12 @@ bool DecompressFile(ApfsDir &dir, uint64_t ino, std::vector<uint8_t> &decompress
+ 					decoded_bytes = src_len - 1;
+ 					break;
+ 				case 12:
+-					// Assuming ...
+-					decoded_bytes = DecompressLZFSE(decompressed.data() + (k << 16), expected_len, src, src_len);
+-					// TODO is there also an uncompressed variant?
++					if (src[0] == 0xFF) {
++						memcpy(decompressed.data() + (k << 16), src + 1, src_len - 1);
++						decoded_bytes = src_len - 1;
++					}
++					else
++						decoded_bytes = DecompressLZFSE(decompressed.data() + (k << 16), expected_len, src, src_len);
+ 					break;
+ 				case 14:
+ 					if (src[0] == 0xFF) {
+@@ -299,8 +302,12 @@ bool DecompressFile(ApfsDir &dir, uint64_t ino, std::vector<uint8_t> &decompress
+ 			break;
+ 
+ 		case 11:
+-			// TODO uncompressed variant?
+-			decoded_bytes = DecompressLZFSE(decompressed.data(), decompressed.size(), cdata, csize);
++			if (cdata[0] == 0xFF) {
++				decompressed.assign(cdata + 1, cdata + csize);
++				decoded_bytes = decompressed.size();
++			}
++			else
++				decoded_bytes = DecompressLZFSE(decompressed.data(), decompressed.size(), cdata, csize);
+ 			break;
+ 
+ 		case 13:
 diff --git a/ApfsLib/Util.cpp b/ApfsLib/Util.cpp
 index f05de6a..6361e4d 100644
 --- a/ApfsLib/Util.cpp

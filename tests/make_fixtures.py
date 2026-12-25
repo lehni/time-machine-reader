@@ -26,9 +26,12 @@ BUNDLES = {
     'hfs-aes256.sparsebundle': ('Journaled HFS+', 'AES-256'),
     'apfs-aes256.sparsebundle': ('APFS', 'AES-256'),
 }
+COMPRESSED_IMAGES = {'compressed-hfs.dmg': 'HFS+', 'compressed-apfs.dmg': 'APFS'}
 RSRC = '/..namedfork/rsrc'
 # the option of setxattr() that gives access to the attributes of compressed files
 XATTR_SHOWCOMPRESSION = 0x20
+# the algorithms of libcompression; its headers do not have LZVN
+COMPRESSION_LZVN, COMPRESSION_LZFSE = 0x900, 0x801
 
 
 def hdiutil(*args, password=None):
@@ -97,24 +100,60 @@ def set_attribute(path, name, value):
         raise OSError(ctypes.get_errno(), f'setting {name} failed')
 
 
-def craft_compressed(path, data, in_fork):
-    """Writes a zlib-compressed file, which ditto does not do on APFS."""
+def craft_compressed(path, data, kind):
+    """Writes a file of a compression type that ditto does not produce there.
+
+    The odd types keep the data in the attribute, the even ones in the resource fork.
+    """
     write(path, b'')
-    kind = 4 if in_fork else 3
     header = struct.pack('<4sIQ', b'fpmc', kind, len(data))
-    if in_fork:
-        set_attribute(path, 'com.apple.ResourceFork', compressed_fork(data))
-        set_attribute(path, 'com.apple.decmpfs', header)
+    if kind % 2:
+        set_attribute(path, 'com.apple.decmpfs', header + encode(kind, data))
     else:
-        set_attribute(path, 'com.apple.decmpfs', header + zlib.compress(data))
+        blocks = [encode(kind, data[start:start + 65536]) for start in range(0, len(data), 65536)]
+        fork = zlib_fork(blocks) if kind == 4 else plain_fork(blocks)
+        set_attribute(path, 'com.apple.ResourceFork', fork)
+        set_attribute(path, 'com.apple.decmpfs', header)
     os.chflags(path, stat.UF_COMPRESSED)
     if path.read_bytes() != data:
         raise RuntimeError(f'macOS does not read back {path.name}')
 
 
-def compressed_fork(data):
-    """A resource fork whose only resource is a table of compressed 64 KiB blocks, followed by the blocks."""
-    blocks = [zlib.compress(data[start:start + 65536]) for start in range(0, len(data), 65536)]
+def encode(kind, data):
+    """Compresses a block, or marks it as raw if that does not make it smaller."""
+    raw_marker = b'\xff'
+    if kind in (3, 4):
+        encoded = zlib.compress(data)
+    elif kind in (7, 8):
+        encoded, raw_marker = apple_encode(COMPRESSION_LZVN, data), b'\x06'
+    else:
+        encoded = apple_encode(COMPRESSION_LZFSE, data)
+    return encoded if len(encoded) < len(data) else raw_marker + data
+
+
+def apple_encode(algorithm, data):
+    library = ctypes.CDLL('/usr/lib/libcompression.dylib')
+    library.compression_encode_buffer.argtypes = [
+        ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_int,
+    ]
+    library.compression_encode_buffer.restype = ctypes.c_size_t
+    buffer = ctypes.create_string_buffer(2 * len(data) + 4096)
+    size = library.compression_encode_buffer(buffer, len(buffer), data, len(data), None, algorithm)
+    if not size:
+        raise RuntimeError('libcompression could not encode a block')
+    return buffer.raw[:size]
+
+
+def plain_fork(blocks):
+    """The offsets of the compressed 64 KiB blocks and of their end, followed by the blocks."""
+    offsets = [4 * (len(blocks) + 1)]
+    for block in blocks:
+        offsets.append(offsets[-1] + len(block))
+    return struct.pack(f'<{len(offsets)}I', *offsets) + b''.join(blocks)
+
+
+def zlib_fork(blocks):
+    """A resource fork whose only resource is a table of the compressed 64 KiB blocks, followed by the blocks."""
     table = struct.pack('<I', len(blocks))
     offset = len(table) + 8 * len(blocks)
     for block in blocks:
@@ -157,8 +196,8 @@ def fill_apfs(root):
     write(root / 'plain/bigrsrc', b'has a large resource fork')
     Path(f'{root}/plain/bigrsrc{RSRC}').write_bytes(random.Random(2).randbytes(200 * 1024))
     craft_sparse(root / 'plain/sparse')
-    craft_compressed(root / 'comp/attribute.txt', b'hello compressed world\n' * 1000, in_fork=False)
-    craft_compressed(root / 'comp/fork.txt', numbered_lines(), in_fork=True)
+    craft_compressed(root / 'comp/attribute.txt', b'hello compressed world\n' * 1000, kind=3)
+    craft_compressed(root / 'comp/fork.txt', numbered_lines(), kind=4)
 
 
 def fill_hfs(root):
@@ -190,6 +229,18 @@ def fill_case_sensitive(root):
     volume = root / 'Backups.backupdb/Host/2026-01-01-000000/HD'
     write(volume / 'name', b'lower\n')
     write(volume / 'Name', b'upper\n')
+
+
+def fill_compressed(root):
+    """Files of each compression type, also with blocks that do not get smaller."""
+    lines = numbered_lines()
+    noise = random.Random(3).randbytes(65536)
+    mixed = lines[:65536] + noise + lines[65536:90000]
+    for kind in (3, 7, 11):
+        craft_compressed(root / f'type{kind}', b'hello compressed world\n' * 1000, kind)
+        craft_compressed(root / f'type{kind}-raw', noise[:200], kind)
+    for kind in (4, 8, 12):
+        craft_compressed(root / f'type{kind}', mixed, kind)
 
 
 def digest(path):
@@ -253,6 +304,14 @@ def check_anonymous(image, password=None):
                 raise RuntimeError(f'{image.name} contains a personal name ({encoding})')
 
 
+def make_compressed(name, filesystem):
+    image = FIXTURES / name
+    hdiutil('create', '-size', '4m', '-layout', 'NONE', '-fs', filesystem, '-volname', 'Fixture', image)
+    expected = fill_image(attached(image), fill_compressed)
+    check_anonymous(image)
+    return expected
+
+
 def main():
     shutil.rmtree(FIXTURES, ignore_errors=True)
     FIXTURES.mkdir()
@@ -288,6 +347,9 @@ def main():
     hdiutil('create', '-size', '4m', '-layout', 'NONE', '-fs', 'Case-sensitive HFS+', '-volname', 'Fixture', image)
     expected[image.name] = fill_image(attached(image), fill_case_sensitive)
     check_anonymous(image)
+
+    for name, filesystem in COMPRESSED_IMAGES.items():
+        expected[name] = make_compressed(name, filesystem)
 
     (FIXTURES / 'expected.json').write_text(json.dumps(expected, indent=2) + '\n')
 

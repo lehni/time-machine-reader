@@ -4,13 +4,12 @@ import os
 import random
 import struct
 import zlib
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 import pytest
 
 from damaged_bundle import DamagedBundle, raises_io_error, served_bundle
-from tmreader import verify as verify_module
 from tmreader.copy import copy_entry, pack_metadata, read_metadata, reserve
 from tmreader.readers import Snapshot, mount_apfs, mount_hfs, read_apfs_fork, read_apfs_xattr, read_hfs_fork
 from tmreader.unlock import Bundle
@@ -83,6 +82,24 @@ def test_everything_in_the_fixtures_is_verified(tmp_path, volume, entry, name):
     assert files
 
 
+# zlib, LZVN and LZFSE, in the attribute, there without getting smaller, and in the resource fork with one such block
+@pytest.mark.parametrize('name', [
+    'type3', 'type3-raw', 'type4', 'type7', 'type7-raw', 'type8', 'type11', 'type11-raw', 'type12',
+])
+@pytest.mark.parametrize('fs', ['hfs', 'apfs'])
+def test_each_type_of_compression_is_verified(tmp_path, fs, name):
+    image = FIXTURES / f'compressed-{fs}.dmg'
+    if fs == 'hfs':
+        mounted, second, make_entry = mount_hfs(image), HfsSecondReader(image), hfs_entry
+    else:
+        mounted, second, make_entry = mount_apfs(image), nullcontext(ApfsSecondReader()), apfs_entry
+    with mounted as root, second as reader:
+        entry = make_entry(root, name)
+        result = verify(entry, copy(entry, tmp_path), reader)
+    assert (result.status, result.reason) == ('verified', '')
+    assert result.sha256 == EXPECTED[image.name][name]
+
+
 def test_changed_byte_of_the_copy_is_failed(tmp_path):
     with hfs_volume() as (root, second):
         entry = hfs_entry(root, 'plain/big.txt')
@@ -131,6 +148,7 @@ def test_wrong_output_of_the_first_decoder_is_failed(tmp_path):
     (3, b'\xffshort', b'short', 'verified'),
     (7, b'\x06short', b'short', 'verified'),
     (9, b'\xccshort', b'short', 'verified'),
+    (11, b'\xffshort', b'short', 'verified'),
     (11, LZFSE_TEXT, TEXT, 'verified'),
     (3, b'', b'', 'verified'),
     # valid, but of other content, or of another length than the header says
@@ -141,20 +159,12 @@ def test_wrong_output_of_the_first_decoder_is_failed(tmp_path):
     (11, LZFSE_TEXT[:100], TEXT, 'failed'),
     (99, b'', TEXT, 'unverified'),
 ], ids=[
-    'zlib', 'raw zlib', 'raw lzvn', 'stored', 'lzfse', 'empty',
+    'zlib', 'raw zlib', 'raw lzvn', 'stored', 'raw lzfse', 'lzfse', 'empty',
     'other content', 'other length', 'cut zlib', 'unknown marker', 'cut lzfse', 'unknown type',
 ])
 def test_second_reader_of_apfs_decodes_the_attribute(tmp_path, kind, stored, content, status):
     entry = compressed_file(tmp_path / 'file', kind, stored, content)
     assert verify(entry, copy(entry, tmp_path / 'dest'), ApfsSecondReader()).status == status
-
-
-def test_second_reader_of_apfs_decodes_lzvn_in_a_fork(monkeypatch):
-    # no APFS fixture has such a file, but the format is the same on HFS+
-    monkeypatch.setattr(verify_module, 'read_apfs_xattr', lambda path, name: Path(f'{path}..rsrc').read_bytes())
-    with mount_hfs(FIXTURES / 'lzvn.dmg') as root:
-        entry = hfs_entry(root, 'repro.txt')
-        assert ApfsSecondReader().read(entry) == entry.source.read_bytes()
 
 
 def test_unknown_compression_type_is_unverified_on_hfs(tmp_path):

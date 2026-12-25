@@ -79,5 +79,30 @@
   "case-sensitive.dmg": {
     "Backups.backupdb/Host/2026-01-01-000000/HD/Name": "e83189db38554920ea572093f9ad32facf682f28ccecdac085c1511735a2b492",
     "Backups.backupdb/Host/2026-01-01-000000/HD/name": "b908e4daaf9d57fe9cb551a689a35c9a9e0fac85fdf11faaa0a1ba0e5efc06fd"
+  },
+  "compressed-hfs.dmg": {
+    "type11": "b7d6617f26290c272ff0c085dc49e9cb71dd8dae506baf12fa6d1c0183c2ae8a",
+    "type11-raw": "28a35db84a750ebcd6fca020d34249d282431c1d624d127a73307a22f015d010",
+    "type12": "9b5fb6e56eb402a9f74f22172dd33424adaaf7c0b4aaea61dcf6e2b8371bc7ec",
+    "type3": "b7d6617f26290c272ff0c085dc49e9cb71dd8dae506baf12fa6d1c0183c2ae8a",
+    "type3-raw": "28a35db84a750ebcd6fca020d34249d282431c1d624d127a73307a22f015d010",
+    "type4": "9b5fb6e56eb402a9f74f22172dd33424adaaf7c0b4aaea61dcf6e2b8371bc7ec",
+    "type7": "b7d6617f26290c272ff0c085dc49e9cb71dd8dae506baf12fa6d1c0183c2ae8a",
+    "type7-raw": "28a35db84a750ebcd6fca020d34249d282431c1d624d127a73307a22f015d010",
+    "type8": "9b5fb6e56eb402a9f74f22172dd33424adaaf7c0b4aaea61dcf6e2b8371bc7ec"
+  },
+  "compressed-apfs.dmg": {
+    "type11": "b7d6617f26290c272ff0c085dc49e9cb71dd8dae506baf12fa6d1c0183c2ae8a",
+    "type11-raw": "28a35db84a750ebcd6fca020d34249d282431c1d624d127a73307a22f015d010",
+    "type12": "9b5fb6e56eb402a9f74f22172dd33424adaaf7c0b4aaea61dcf6e2b8371bc7ec",
+    "type12/..namedfork/rsrc": "77793aeb5044c6aa18343a8a43c4bfb5d6e84b755b09b0a8d29516088a25b633",
+    "type3": "b7d6617f26290c272ff0c085dc49e9cb71dd8dae506baf12fa6d1c0183c2ae8a",
+    "type3-raw": "28a35db84a750ebcd6fca020d34249d282431c1d624d127a73307a22f015d010",
+    "type4": "9b5fb6e56eb402a9f74f22172dd33424adaaf7c0b4aaea61dcf6e2b8371bc7ec",
+    "type4/..namedfork/rsrc": "2bfab42c8a166e941b3764f7dd4e61782ad1eef7252df94ec7bf33562e54954c",
+    "type7": "b7d6617f26290c272ff0c085dc49e9cb71dd8dae506baf12fa6d1c0183c2ae8a",
+    "type7-raw": "28a35db84a750ebcd6fca020d34249d282431c1d624d127a73307a22f015d010",
+    "type8": "9b5fb6e56eb402a9f74f22172dd33424adaaf7c0b4aaea61dcf6e2b8371bc7ec",
+    "type8/..namedfork/rsrc": "f73c6f3bea706f9672ef5dd8bcd891803ac44eff8a2e607c89d0abb354dfca96"
   }
 }

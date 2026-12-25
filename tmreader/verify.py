@@ -218,4 +218,4 @@ def _decode_chunk(kind, data, size):
         return data[1:] if data and data[0] & 0x0f == 0x0f else zlib.decompress(data)
     if kind in LZVN:
         return data[1:] if data[:1] == b'\x06' else pyfmos.lzvn_decompress(data, size)
-    return pyfmos.lzfse_decompress(data, size)
+    return data[1:] if data[:1] == b'\xff' else pyfmos.lzfse_decompress(data, size)
