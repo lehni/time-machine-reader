@@ -1,10 +1,12 @@
 import hashlib
 import json
-from contextlib import contextmanager
+import random
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 import pytest
 
+from damaged_bundle import DamagedBundle, raises_io_error, served_bundle
 from tmreader.image import serve
 from tmreader.partition import find_partition
 from tmreader.readers import NotTimeMachine, hfs_snapshot_ids, hfs_snapshots
@@ -58,6 +60,27 @@ def test_reads_a_resource_fork_over_64_kib():
             key = f'Backups.backupdb/Host/{snapshot.date}/HD/dir/bigrsrc/..namedfork/rsrc'
             assert digest(fork) == EXPECTED[BUNDLE][key]
     assert dates == [NEWER, OLDER]
+
+
+# both are after a readable part, which must not be taken for the whole
+@pytest.mark.parametrize('line', [b'\nline 30000 ', b'\nline 59999 '])
+def test_unreadable_block_of_a_file_is_an_error(line):
+    bundle = DamagedBundle(FIXTURES / BUNDLE, 'test-pass')
+    bundle.make_unreadable(line)
+    with served_bundle(bundle) as image, closing(hfs_snapshots(image)) as snapshots:
+        plain = next(snapshots).volumes['HD'].parents[3] / 'plain'
+        with raises_io_error():
+            (plain / 'big.txt').read_bytes()
+        assert (plain / 'small.txt').read_bytes() == b'hello compressed world\n' * 40
+
+
+def test_unreadable_block_of_a_resource_fork_is_an_error():
+    bundle = DamagedBundle(FIXTURES / BUNDLE, 'test-pass')
+    bundle.make_unreadable(random.Random(2).randbytes(200 * 1024)[100000:100032])
+    with served_bundle(bundle) as image, closing(hfs_snapshots(image)) as snapshots:
+        snapshot = next(snapshots)
+        with raises_io_error():
+            snapshot.read_fork(snapshot.volumes['HD'] / 'dir/bigrsrc')
 
 
 def test_file_without_resource_fork_has_an_empty_one():

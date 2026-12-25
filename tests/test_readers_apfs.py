@@ -8,8 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from tmreader.image import serve
-from tmreader.partition import find_partition
+from damaged_bundle import BLOCK, DamagedBundle, raises_io_error, served_bundle
 from tmreader.readers import NotTimeMachine, apfs_snapshot_ids, apfs_snapshots, mount_apfs, read_apfs_fork
 from tmreader.unlock import Bundle, WrongPassword
 
@@ -18,45 +17,12 @@ EXPECTED = json.loads((FIXTURES / 'expected.json').read_text())
 GENERATED = 'apfs-aes256.sparsebundle'
 ENCRYPTED_VOLUME = 'apfs-encrypted-volume.sparsebundle'
 RSRC = '/..namedfork/rsrc'
-BLOCK = 4096
 
 # a real backup of a virtual machine, too large to be committed
 REAL = Path(__file__).parents[1] / 'fixtures-local/TM.sparsebundle'
 MACHINE = 'test\N{RIGHT SINGLE QUOTATION MARK}s Virtual Machine'
 NEWER, OLDER = '2026-12-24-235834', '2026-12-24-235808'
 needs_real_backup = pytest.mark.skipif(not REAL.exists(), reason='fixtures-local/TM.sparsebundle is absent')
-
-
-class DamagedBundle(Bundle):
-    """Stands in for a failing disk, which a bundle on a healthy one cannot provide."""
-
-    def __init__(self, path, password=None):
-        super().__init__(path, password)
-        self.unreadable = set()
-        self.replaced = {}
-
-    def read(self, offset, length):
-        if any(offset < start + BLOCK and start < offset + length for start in self.unreadable):
-            raise OSError(errno.EIO, 'unreadable block')
-        data = bytearray(super().read(offset, length))
-        for position, value in self.replaced.items():
-            if offset <= position < offset + len(data):
-                data[position - offset] = value
-        return bytes(data)
-
-    def find(self, content):
-        """The offsets of all places that hold the content."""
-        data = super().read(0, self.size)
-        offsets = []
-        offset = data.find(content)
-        while offset >= 0:
-            offsets.append(offset)
-            offset = data.find(content, offset + 1)
-        assert offsets
-        return offsets
-
-    def make_unreadable(self, content):
-        self.unreadable = {offset - offset % BLOCK for offset in self.find(content)}
 
 
 @contextmanager
@@ -66,19 +32,9 @@ def served(path, password=None):
 
 
 @contextmanager
-def served_bundle(bundle):
-    with serve(bundle, find_partition(bundle.read)) as image:
-        yield image
-
-
-@contextmanager
 def damaged_volume(bundle):
     with served_bundle(bundle) as image, mount_apfs(image) as root:
         yield root
-
-
-def raises_io_error():
-    return pytest.raises(OSError, match=rf'\[Errno {errno.EIO}\]')
 
 
 @contextmanager

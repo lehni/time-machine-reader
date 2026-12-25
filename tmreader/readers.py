@@ -69,8 +69,9 @@ def hfs_snapshot_ids(image: Path) -> list[str]:
 @contextmanager
 def _mounted_hfs(image):
     with tempfile.TemporaryDirectory() as mount:
-        # returns once mounted, leaving hfsfuse running in the background
-        subprocess.run(['hfsfuse', '-o', 'rsrc_ext=..rsrc', image, mount], check=True)
+        # returns once mounted, leaving hfsfuse running in the background; its ublio layer
+        # would hide read errors and return wrong bytes
+        subprocess.run(['hfsfuse', '-o', 'rsrc_ext=..rsrc,noublio', image, mount], check=True)
         try:
             yield Path(mount)
         finally:
