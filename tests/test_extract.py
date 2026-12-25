@@ -78,6 +78,30 @@ def test_stopped_run_is_resumed_and_leaves_no_mount(dest):
     assert len(records(dest)) == 4
 
 
+def test_leftovers_of_a_killed_run_are_removed(dest):
+    list(extract(BUNDLE, dest, PASSWORD))
+    folder = dest / 'Host/latest/HD/dir'
+    before = folder.stat().st_mtime_ns
+    (folder / '.tm-reader-abc').mkdir()
+    (folder / '.tm-reader-abc/copy').touch()
+    os.utime(folder, ns=(before, before))
+    assert list(extract(BUNDLE, dest, PASSWORD)) == []
+    assert not (folder / '.tm-reader-abc').exists()
+    assert folder.stat().st_mtime_ns == before
+
+
+def test_copy_that_is_named_like_a_leftover_stays(dest):
+    list(extract(BUNDLE, dest, PASSWORD))
+    folder = dest / 'Host/latest/HD/.tm-reader-abc'
+    folder.mkdir()
+    record = next(record for record in records(dest) if record['original'] == 'HD/dir')
+    record.update(original='HD/.tm-reader-abc', output=str(folder.relative_to(dest)))
+    with open(dest / 'index.jsonl', 'a') as file:
+        file.write(json.dumps(record) + '\n')
+    list(extract(BUNDLE, dest, PASSWORD))
+    assert folder.exists()
+
+
 def test_excluded_paths_are_not_extracted(dest):
     assert [entry.relpath for entry, _ in extract(BUNDLE, dest, PASSWORD, ['dir'])] == ['gone.txt']
 

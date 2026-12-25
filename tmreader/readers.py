@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from tmreader.mount import mount_folder
 from tmreader.unlock import WrongPassword
 
 XATTR_SLICE = 65536
@@ -69,14 +70,13 @@ def hfs_snapshot_ids(image: Path) -> list[str]:
 @contextmanager
 def mount_hfs(image: Path):
     """Mount a volume, and yield its root folder."""
-    with tempfile.TemporaryDirectory() as mount:
+    with mount_folder() as mount:
         # returns once mounted, leaving hfsfuse running in the background; its ublio layer
         # would hide read errors and return wrong bytes
-        subprocess.run(['hfsfuse', '-o', 'rsrc_ext=..rsrc,noublio', image, mount], check=True)
-        try:
-            yield Path(mount)
-        finally:
-            subprocess.run(['fusermount', '-u', '-z', mount], check=True)
+        result = subprocess.run(['hfsfuse', '-o', 'rsrc_ext=..rsrc,noublio', image, mount])
+        if result.returncode:
+            raise RuntimeError(f'hfsfuse failed with exit code {result.returncode}')
+        yield Path(mount)
 
 
 def _snapshot_folders(root):
@@ -155,13 +155,9 @@ def mount_apfs(image: Path, snap: int | None = None, password: str | None = None
     options = ['-v', str(volume)]
     if snap is not None:
         options += ['-o', f'snap={snap}']
-    with tempfile.TemporaryDirectory() as mount:
-        try:
-            _run_apfs_fuse([*options, image, mount], password)
-            yield Path(mount, 'root')
-        finally:
-            if os.path.ismount(mount):
-                subprocess.run(['fusermount', '-u', '-z', mount], check=True)
+    with mount_folder() as mount:
+        _run_apfs_fuse([*options, image, mount], password)
+        yield Path(mount, 'root')
 
 
 def read_apfs_fork(path: Path) -> bytes:
@@ -216,7 +212,7 @@ def _run_apfs_fuse(args, password):
                 output += chunk
                 # what is typed before the prompt gets discarded
                 if output.endswith(b'Enter Password: '):
-                    keyboard.write((password or '').encode() + b'\n')
+                    keyboard.write(os.fsencode(password or '') + b'\n')
         if b'Wrong password!' in output:
             raise WrongPassword('the password does not unlock the volume')
         errors.seek(0)

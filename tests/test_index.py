@@ -373,6 +373,41 @@ def test_interrupted_copy_to_an_absent_output_of_another_entry_leaves_neither_do
     assert not is_done(older(item), dest)
 
 
+@pytest.mark.parametrize('is_copied', [True, False])
+def test_path_is_released_by_the_copy_that_displaces_its_owner(make, dest, is_copied):
+    item = make('file')
+    out = dest / 'Host/latest/HD/file'
+    run([item], dest)
+    out.unlink()
+    with Index(dest, IDS) as index:
+        assert index.claim(older(item), out)
+        if is_copied:
+            copy_entry(older(item), out)
+        else:
+            index.add(older(item), None, Result('failed'))
+            index.commit()
+    out.touch()
+    # neither is refused, whichever comes first in a later run
+    for retried in (older(item), item):
+        with Index(dest, IDS) as index:
+            assert index.claim(retried, out)
+
+
+def test_displaced_owner_that_is_verified_elsewhere_stays_done(make, dest):
+    item = make('file')
+    out = dest / 'Host/latest/HD/file'
+    elsewhere = out.with_name('file~1')
+    run([item], dest)
+    out.rename(elsewhere)
+    add(item, elsewhere, Result('verified', 4), dest)
+    with Index(dest, IDS) as index:
+        assert index.claim(older(item), out)
+        copy_entry(older(item), out)
+    with Index(dest, IDS) as index:
+        assert index.claim(older(item), out)
+        assert index.is_done(item)
+
+
 def test_skipped_entries_keep_their_path_reserved(make, dest):
     upper, lower = make('File', b'upper'), make('file', b'lower')
     (_, _), (name, _) = run([upper, lower], dest)

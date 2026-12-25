@@ -4,41 +4,58 @@ import errno
 import multiprocessing
 import os
 import stat
-import subprocess
-import tempfile
+import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
 
 from fuse import FUSE, FuseOSError, Operations
 
+from tmreader.mount import mount_folder
+
 NAME = 'partition'
+# in seconds
+MOUNT_TIMEOUT = 30
 
 
 @contextmanager
 def serve(bundle, partition):
     """Yield the path of a file holding only the partition, for as long as the block runs."""
-    with tempfile.TemporaryDirectory() as mount:
-        # forked, so that the child inherits the unlocked bundle
-        process = multiprocessing.get_context('fork').Process(target=_mount, args=(bundle, partition, mount))
-        process.start()
-        try:
-            while not os.path.ismount(mount):
-                if not process.is_alive():
-                    raise RuntimeError('could not mount the partition, is FUSE available?')
-                time.sleep(0.01)
+    process = None
+    try:
+        with mount_folder() as mount:
+            # forked, so that the child inherits the unlocked bundle
+            process = multiprocessing.get_context('fork').Process(target=_mount, args=(bundle, partition, mount))
+            process.start()
+            _wait_until_mounted(process, mount)
             yield Path(mount, NAME)
-        finally:
-            # lazy, so that it also works while a reader still holds the file open
-            subprocess.run(['fusermount', '-u', '-z', mount], capture_output=True)
+    finally:
+        # it ends by itself once unmounted
+        if process:
             process.join(5)
             if process.is_alive():
                 process.kill()
                 process.join()
 
 
+def _wait_until_mounted(process, mount):
+    deadline = time.monotonic() + MOUNT_TIMEOUT
+    while not os.path.ismount(mount):
+        if not process.is_alive():
+            raise RuntimeError('could not mount the partition, is FUSE available?')
+        if time.monotonic() > deadline:
+            raise RuntimeError(f'the partition was not mounted within {MOUNT_TIMEOUT} seconds')
+        time.sleep(0.01)
+
+
 def _mount(bundle, partition, mount):
-    FUSE(_PartitionFile(bundle, partition), mount, foreground=True, nothreads=True, ro=True)
+    # away from the terminal, as Ctrl-C must not end this before what reads the partition
+    os.setsid()
+    try:
+        FUSE(_PartitionFile(bundle, partition), mount, foreground=True, nothreads=True, ro=True)
+    except RuntimeError:
+        # reported by the parent
+        sys.exit(1)
 
 
 class _PartitionFile(Operations):

@@ -36,7 +36,8 @@ class Index:
         self._dest = Path(dest)
         # the size, time and output of the entries that are verified
         self._verified = {}
-        # for each output and sidecar, the entry verified there last, and its output
+        # for each output and sidecar, the entry verified there last, and its output, until another
+        # copy is written there
         self._owners = {}
         # what waits for commit() or reject()
         self._pending = []
@@ -65,7 +66,7 @@ class Index:
             return False
         size, mtime, output = self._verified[key]
         status = entry.source.lstat()
-        if (_size(status), status.st_mtime_ns) != (size, mtime) or self._owners[path_key(output)] != (key, output):
+        if (_size(status), status.st_mtime_ns) != (size, mtime) or self._owners.get(path_key(output)) != (key, output):
             return False
         try:
             copy = (self._dest / output).lstat()
@@ -73,22 +74,33 @@ class Index:
             return False
         return (stat.S_IFMT(copy.st_mode), _size(copy)) == (stat.S_IFMT(status.st_mode), size)
 
+    def is_output(self, path: Path) -> bool:
+        """Whether a path is the verified copy of an entry, or its sidecar."""
+        return path_key(path.relative_to(self._dest)) in self._owners
+
     def claim(self, entry: Entry, path: Path) -> bool:
         """Prepare for copying an entry to a path, unless the verified copy of another one is there.
 
         `reserve()` cannot tell, as it chooses other paths if an entry was unreadable in one of the
-        runs. What the copy replaces is no longer verified, even if the run stops before its result.
+        runs. What the copy replaces is no longer verified and gives up its paths, even if the run
+        stops before its result.
         """
         key = _entry_key(entry)
-        replaced = {key}
-        for written in written_paths(entry, path):
-            owner, output = self._owners.get(path_key(written.relative_to(self._dest)), (key, None))
-            if owner != key and os.path.lexists(self._dest / output):
-                return False
-            if owner in self._verified and self._verified[owner][2] == output:
-                replaced.add(owner)
-        failure = Result('failed', reason='interrupted while its output was written again')
-        self._write([_record(key, None, failure) for key in replaced if key in self._verified])
+        written = [path_key(path.relative_to(self._dest)) for path in written_paths(entry, path)]
+        owned = [self._owners[name] for name in written if name in self._owners]
+        if any(owner != key and os.path.lexists(self._dest / output) for owner, output in owned):
+            return False
+        if owned or key in self._verified:
+            replaced = {
+                owner for owner, output in owned
+                if owner != key and owner in self._verified and self._verified[owner][2] == output
+            }
+            displaced = Result('failed', reason='its output was gone, and another copy took the place')
+            interrupted = Result('failed', reason='interrupted while its output was written again')
+            self._write([
+                *(_record(owner, None, displaced) for owner in replaced),
+                _record(key, str(path.relative_to(self._dest)), interrupted, has_sidecar=len(written) > 1),
+            ])
         return True
 
     def add(self, entry: Entry, out: Path | None, result: Result) -> Result:
@@ -158,15 +170,17 @@ class Index:
         self._file.flush()
 
     def _remember(self, record):
-        key = _record_key(record)
-        if record['status'] != 'verified':
-            self._verified.pop(key, None)
-            return
-        output = record['output']
-        self._verified[key] = record['size'], record['mtime'], output
-        self._owners[path_key(output)] = key, output
+        key, output = _record_key(record), record['output']
+        written = [] if output is None else [path_key(output)]
         if record['sidecar']:
-            self._owners[path_key(sidecar_path(Path(output)))] = key, output
+            written.append(path_key(sidecar_path(Path(output))))
+        if record['status'] == 'verified':
+            self._verified[key] = record['size'], record['mtime'], output
+            self._owners.update(dict.fromkeys(written, (key, output)))
+        else:
+            self._verified.pop(key, None)
+            for name in written:
+                self._owners.pop(name, None)
 
 
 def _size(status):

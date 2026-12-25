@@ -29,4 +29,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /usr/local/bin/ /usr/local/bin/
 COPY --from=build /usr/local/lib/python3.11/dist-packages/ /usr/local/lib/python3.11/dist-packages/
-ENV PYTHONDONTWRITEBYTECODE=1
+COPY tmreader /opt/tm-reader/tmreader
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/opt/tm-reader
+ENTRYPOINT ["python3", "-m", "tmreader.cli"]

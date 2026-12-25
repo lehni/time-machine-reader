@@ -46,3 +46,27 @@ def test_finds_a_container_without_partition_table():
 def test_raises_without_a_backup_partition(read):
     with pytest.raises(NoPartition):
         find_partition(read)
+
+
+@pytest.mark.parametrize('offset, layout, value', [
+    # the size of an entry, and the number of them
+    (512 + 84, '<I', 0),
+    (512 + 84, '<I', 127),
+    (512 + 84, '<I', 1 << 31),
+    (512 + 80, '<I', 1025),
+    # more entries than the disk holds
+    (512 + 80, '<I', 1000),
+    # the last sector, before the first one
+    (1024 + 40, '<Q', 9),
+])
+def test_damaged_partition_table_raises(offset, layout, value):
+    disk = bytearray(make_disk(512, [HFS_TYPE])(0, 1536))
+    struct.pack_into(layout, disk, offset, value)
+    with pytest.raises(NoPartition):
+        find_partition(lambda offset, length: bytes(disk[offset:offset + length]))
+
+
+@pytest.mark.parametrize('disk', [bytes(32) + b'NXSB', bytes(512) + b'EFI PART'], ids=['apfs', 'gpt'])
+def test_short_disk_raises(disk):
+    with pytest.raises(NoPartition):
+        find_partition(lambda offset, length: disk[offset:offset + length])

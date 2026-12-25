@@ -131,6 +131,47 @@ def test_read_past_size_is_truncated(tmp_path):
     assert bundle.read(2 * BAND + 10, 100) == b''
 
 
+def test_negative_offset_raises(tmp_path):
+    bundle = Bundle(make_bundle(tmp_path, split_bands(DATA)), None)
+    with pytest.raises(ValueError):
+        bundle.read(-1, 10)
+
+
+@pytest.mark.parametrize('length', [10, 60, 90, 150, -8])
+def test_truncated_token_raises(tmp_path, length):
+    token = make_token('secret', 128, b'CKIE\0')
+    with pytest.raises(NotABundle):
+        Bundle(make_bundle(tmp_path, {}, token[:length]), 'secret')
+
+
+@pytest.mark.parametrize('info', [
+    b'',
+    b'<plist><dict>',
+    plistlib.dumps({'size': 1}),
+    plistlib.dumps({'size': 1, 'band-size': 0}),
+    plistlib.dumps({'size': '1', 'band-size': 1}),
+    plistlib.dumps([]),
+], ids=['empty', 'cut off', 'no band size', 'zero band size', 'text as size', 'no dictionary'])
+def test_damaged_info_raises(tmp_path, info):
+    make_bundle(tmp_path, {})
+    (tmp_path / 'Info.plist').write_bytes(info)
+    with pytest.raises(NotABundle):
+        Bundle(tmp_path, None)
+
+
+def test_missing_bands_raise(tmp_path):
+    make_bundle(tmp_path, {})
+    (tmp_path / 'bands').rmdir()
+    with pytest.raises(NotABundle):
+        Bundle(tmp_path, None)
+
+
+def test_wrong_password_message_names_the_other_possible_cause(tmp_path):
+    make_bundle(tmp_path, {}, make_token('secret', 128, b''))
+    with pytest.raises(WrongPassword, match='unsupported'):
+        Bundle(tmp_path, 'wrong')
+
+
 def test_folder_without_bundle_files_raises(tmp_path):
     with pytest.raises(NotABundle):
         Bundle(tmp_path, None)

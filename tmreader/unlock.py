@@ -2,15 +2,19 @@
 
 import hashlib
 import hmac
+import os
 import plistlib
 import struct
 from pathlib import Path
+from xml.parsers.expat import ExpatError
 
 from Crypto.Cipher import AES, DES3
 from Crypto.Util.strxor import strxor
 
 PASSWORD_BLOB = 1
 AES_WRAPPED = 0x80000001
+# what reading damaged or unknown data ends with
+MALFORMED = KeyError, IndexError, TypeError, ValueError, OverflowError, struct.error, ExpatError
 
 
 class NotABundle(Exception):
@@ -26,17 +30,25 @@ class Bundle:
         path = Path(path)
         self._bands = path / 'bands'
         try:
-            info = plistlib.loads((path / 'Info.plist').read_bytes())
+            info = (path / 'Info.plist').read_bytes()
             token = (path / 'token').read_bytes()
         except (FileNotFoundError, NotADirectoryError) as error:
             raise NotABundle(f'{path} is not a sparsebundle') from error
-        self.size = info['size']
-        self._band_size = info['band-size']
+        if not self._bands.is_dir():
+            raise NotABundle(f'{path} is not a sparsebundle, as it has no bands')
         self.is_encrypted = bool(token)
         # reads are widened to whole cipher blocks
         self._block_size = 1
-        if self.is_encrypted:
-            self._unlock(token, password)
+        try:
+            info = plistlib.loads(info)
+            self.size = info['size']
+            self._band_size = info['band-size']
+            if self.is_encrypted:
+                self._unlock(token, password)
+            if self.size < 0 or self._band_size <= 0 or self._band_size % self._block_size:
+                raise ValueError('impossible sizes')
+        except MALFORMED as error:
+            raise NotABundle(f'{path} is damaged, or of an unknown kind') from error
 
     def _unlock(self, token, password):
         if token[:8] != b'encrcdsa' or struct.unpack_from('>I', token, 8)[0] != 2:
@@ -48,15 +60,19 @@ class Bundle:
         count = struct.unpack_from('>I', token, 72)[0]
         for index in range(count):
             kind, offset, size = struct.unpack_from('>IQQ', token, 76 + 20 * index)
+            if offset + size > len(token):
+                raise ValueError('the token is cut off')
             if kind == PASSWORD_BLOB:
                 keys = _unwrap_keys(token[offset:offset + size], password, key_bits // 8)
                 if keys:
                     aes_key, self._mac_key = keys
                     self._cipher = AES.new(aes_key, AES.MODE_ECB)
                     return
-        raise WrongPassword('the password does not unlock this bundle')
+        raise WrongPassword('the password does not unlock this bundle, or its key has an unsupported format')
 
     def read(self, offset: int, length: int) -> bytes:
+        if offset < 0:
+            raise ValueError('negative offset')
         length = max(0, min(length, self.size - offset))
         if not length:
             return b''
@@ -105,7 +121,7 @@ def _unwrap_keys(blob, password, key_size):
     algorithm = struct.unpack_from('>I', blob, 88)[0]
     data_size = struct.unpack_from('>I', blob, 100)[0]
     wrap_key = hashlib.pbkdf2_hmac(
-        'sha1', password.encode(), blob[16:16 + salt_size], iterations, 24
+        'sha1', os.fsencode(password), blob[16:16 + salt_size], iterations, 24
     )
     if algorithm == AES_WRAPPED:
         cipher, max_pad = AES.new(wrap_key, AES.MODE_CBC, iv + bytes(8)), 16

@@ -1,8 +1,13 @@
 import os
+import shutil
+import signal
+import subprocess
+import time
 from pathlib import Path
 
 import pytest
 
+from tmreader import image as image_module
 from tmreader.image import serve
 from tmreader.partition import find_partition
 from tmreader.unlock import Bundle
@@ -66,3 +71,42 @@ def test_mount_is_removed_while_the_file_is_still_open():
     # nothing serves the file any more, which closing it reports
     with pytest.raises(OSError):
         file.close()
+
+
+def test_mount_that_hangs_is_given_up(monkeypatch):
+    mounts = Path('/proc/mounts').read_text()
+    # nothing makes FUSE hang on demand
+    monkeypatch.setattr(image_module, '_mount', lambda *_: time.sleep(20))
+    monkeypatch.setattr(image_module, 'MOUNT_TIMEOUT', 0.1)
+    with pytest.raises(RuntimeError, match='not mounted within'):
+        with serve(*open_fixture('hfs-aes128')):
+            pass
+    assert Path('/proc/mounts').read_text() == mounts
+
+
+@pytest.mark.parametrize('number', [signal.SIGINT, signal.SIGTERM])
+def test_signal_during_the_unmount_does_not_prevent_it(tmp_path, monkeypatch, number):
+    # sends the signal at exactly this moment
+    program = tmp_path / 'fusermount'
+    program.write_text(f'#!/bin/sh\nkill -{int(number)} $PPID\nsleep 0.1\nexec {shutil.which("fusermount")} "$@"\n')
+    program.chmod(0o755)
+    handler = signal.signal(number, signal.default_int_handler)
+    try:
+        with pytest.raises(KeyboardInterrupt), serve(*open_fixture('hfs-aes128')) as path:
+            monkeypatch.setenv('PATH', f'{tmp_path}:{os.environ["PATH"]}')
+    finally:
+        signal.signal(number, handler)
+    assert not path.parent.exists()
+
+
+def test_failed_unmount_is_reported(tmp_path, monkeypatch, caplog):
+    program = tmp_path / 'fusermount'
+    program.write_text('#!/bin/sh\necho no permission >&2\nexit 1\n')
+    program.chmod(0o755)
+    with monkeypatch.context() as patch:
+        with serve(*open_fixture('hfs-aes128')) as path:
+            patch.setenv('PATH', f'{tmp_path}:{os.environ["PATH"]}')
+    subprocess.run(['fusermount', '-u', '-z', path.parent], check=True)
+    path.parent.rmdir()
+    message, = caplog.messages
+    assert str(path.parent) in message and 'no permission' in message

@@ -6,7 +6,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from tmreader.copy import copy_entry, reserve
+from tmreader.copy import copy_entry, remove_leftovers, reserve
 from tmreader.image import serve
 from tmreader.index import Index
 from tmreader.partition import find_partition
@@ -41,6 +41,7 @@ def extract(
         _open_backup(image, partition.kind, password) as (ids, snapshots, second),
         Index(dest, ids) as index,
     ):
+        remove_leftovers(dest, index.is_output)
         taken = set()
         results = []
         checked = time.monotonic()

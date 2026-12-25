@@ -7,6 +7,7 @@ import shutil
 import stat
 import tempfile
 import unicodedata
+from collections.abc import Callable
 from contextlib import contextmanager
 from itertools import count
 from pathlib import Path
@@ -15,6 +16,7 @@ from tmreader.appledouble import pack
 from tmreader.readers import read_apfs_xattr
 from tmreader.walk import Entry
 
+TEMPORARY_PREFIX = '.tm-reader-'
 # what a name can have, so that the `._` of its sidecar still fits
 NAME_LIMIT = 255 - len('._')
 # how the file system stores compression and symlinks, ACLs and HFS+ links, the bookkeeping of
@@ -91,6 +93,19 @@ def copy_entry(entry: Entry, path: Path) -> Path:
         os.chmod(path, stat.S_IMODE(status.st_mode) | stat.S_IRWXU)
         os.utime(path, ns=times)
     return path
+
+
+def remove_leftovers(dest: Path, is_output: Callable[[Path], bool]) -> None:
+    """Remove the temporary folders of runs that were killed, but no copy that has such a name."""
+    for section in ('latest', 'deleted'):
+        for root in dest.glob(f'*/{section}'):
+            for parent, folders, _ in os.walk(root):
+                for name in [name for name in folders if name.startswith(TEMPORARY_PREFIX)]:
+                    path = Path(parent, name)
+                    if not is_output(path):
+                        folders.remove(name)
+                        with _keeping_mtime(path.parent):
+                            shutil.rmtree(path)
 
 
 def written_paths(entry: Entry, path: Path) -> list[Path]:
@@ -217,7 +232,7 @@ def sidecar_path(path: Path) -> Path:
 @contextmanager
 def _temporary_folder(parent):
     """A folder to write into, whose content is complete once it is moved out of it."""
-    with tempfile.TemporaryDirectory(prefix='.tm-reader-', dir=parent) as folder:
+    with tempfile.TemporaryDirectory(prefix=TEMPORARY_PREFIX, dir=parent) as folder:
         yield Path(folder)
 
 
