@@ -1,0 +1,75 @@
+diff --git a/ApfsLib/ApfsDir.h b/ApfsLib/ApfsDir.h
+index e8273a9..ba3773c 100644
+--- a/ApfsLib/ApfsDir.h
++++ b/ApfsLib/ApfsDir.h
+@@ -111,9 +111,6 @@ public:
+ 
+ 	struct XAttr
+ 	{
+-		XAttr();
+-		XAttr(const XAttr &other);
+-
+ 		uint16_t flags;
+ 		uint16_t xdata_len;
+ 		j_xattr_dstream_t xstrm;
+diff --git a/apfsfuse/ApfsFuse.cpp b/apfsfuse/ApfsFuse.cpp
+index bf01558..116ee12 100644
+--- a/apfsfuse/ApfsFuse.cpp
++++ b/apfsfuse/ApfsFuse.cpp
+@@ -299,6 +299,35 @@ static void apfs_getxattr_mac(fuse_req_t req, fuse_ino_t ino, const char *name,
+ }
+ #endif
+ #ifdef __linux__
++// Linux limits attributes to 64 KiB, so "name#n" gives access to the n-th 64 KiB of a longer one
++static bool apfs_get_xattr_slice(ApfsDir &dir, std::vector<uint8_t> &data, fuse_ino_t ino, const std::string &name)
++{
++	constexpr uint64_t slice_size = 0x10000;
++	const size_t hash = name.rfind('#');
++
++	if (hash == std::string::npos || hash + 1 == name.size() || name.find_first_not_of("0123456789", hash + 1) != std::string::npos)
++		return false;
++
++	const std::string attr_name = name.substr(0, hash);
++	const uint64_t start = strtoull(name.c_str() + hash + 1, nullptr, 10) * slice_size;
++	ApfsDir::XAttr attr;
++
++	if (!dir.GetAttributeInfo(attr, ino, attr_name.c_str()))
++		return false;
++
++	if (!(attr.flags & XATTR_DATA_STREAM))
++	{
++		// Embedded attributes always fit into the first slice
++		data.clear();
++		return start > 0 || dir.GetAttribute(data, ino, attr_name.c_str());
++	}
++
++	const uint64_t size = attr.xstrm.dstream.size;
++
++	data.resize(start < size ? std::min(size - start, slice_size) : 0);
++	return data.empty() || dir.ReadFile(data.data(), attr.xstrm.xattr_obj_id, start, data.size());
++}
++
+ static void apfs_getxattr(fuse_req_t req, fuse_ino_t ino, const char *name, size_t size)
+ {
+ 	ApfsDir dir(*g_volume);
+@@ -308,7 +337,7 @@ static void apfs_getxattr(fuse_req_t req, fuse_ino_t ino, const char *name, size
+ 	if (g_debug & Dbg_Info)
+ 		std::cout << "apfs_getxattr: " << std::hex << ino << " " << name << " => ";
+ 
+-	rc = dir.GetAttribute(data, ino, name);
++	rc = dir.GetAttribute(data, ino, name) || apfs_get_xattr_slice(dir, data, ino, name);
+ 
+ 	if (g_debug & Dbg_Info)
+ 		std::cout << (rc ? "OK" : "FAIL") << std::endl;
+@@ -319,8 +348,10 @@ static void apfs_getxattr(fuse_req_t req, fuse_ino_t ino, const char *name, size
+ 	{
+ 		if (size == 0)
+ 			fuse_reply_xattr(req, data.size()); // xattr size
++		else if (size < data.size())
++			fuse_reply_err(req, ERANGE);
+ 		else
+-			fuse_reply_buf(req, reinterpret_cast<const char *>(data.data()), std::min(data.size(), size));
++			fuse_reply_buf(req, reinterpret_cast<const char *>(data.data()), data.size());
+ 	}
+ }
+ #endif

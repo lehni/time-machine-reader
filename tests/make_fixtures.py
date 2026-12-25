@@ -8,11 +8,14 @@ import json
 import os
 import pwd
 import random
+import plistlib
 import shutil
 import socket
 import stat
+import struct
 import subprocess
 import tempfile
+import zlib
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -24,6 +27,8 @@ BUNDLES = {
     'apfs-aes256.sparsebundle': ('APFS', 'AES-256'),
 }
 RSRC = '/..namedfork/rsrc'
+# the option of setxattr() that gives access to the attributes of compressed files
+XATTR_SHOWCOMPRESSION = 0x20
 
 
 def hdiutil(*args, password=None):
@@ -40,6 +45,28 @@ def attached(image, password=None):
             yield Path(mount)
         finally:
             hdiutil('detach', mount)
+
+
+@contextmanager
+def attached_with_encrypted_volume(image):
+    """Replaces the volume of an image by one that APFS itself encrypts."""
+    attach = ['hdiutil', 'attach', image, '-nobrowse', '-nomount', '-plist']
+    entities = plistlib.loads(subprocess.run(attach, capture_output=True, check=True).stdout)['system-entities']
+    devices = {entity['content-hint'].split('-')[0]: entity['dev-entry'] for entity in entities}
+    container, volume = devices['EF57347C'], devices['41504653']
+
+    def apfs(*args):
+        subprocess.run(['diskutil', 'quiet', 'apfs', *args], input=PASSWORD, check=True)
+
+    try:
+        apfs('deleteVolume', volume)
+        # the new volume takes the place of the deleted one
+        apfs('addVolume', container, 'APFS', 'Fixture', '-stdinpassphrase', '-nomount')
+        apfs('unlockVolume', volume, '-stdinpassphrase')
+        info = subprocess.run(['diskutil', 'info', '-plist', volume], capture_output=True, check=True).stdout
+        yield Path(plistlib.loads(info)['MountPoint'])
+    finally:
+        hdiutil('detach', devices['GUID_partition_scheme'])
 
 
 def write(path, data):
@@ -63,6 +90,43 @@ def compress(source, target):
         raise RuntimeError(f'ditto did not compress {target.name}')
 
 
+def set_attribute(path, name, value):
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.setxattr.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.c_int]
+    if libc.setxattr(os.fsencode(path), name.encode(), value, len(value), 0, XATTR_SHOWCOMPRESSION):
+        raise OSError(ctypes.get_errno(), f'setting {name} failed')
+
+
+def craft_compressed(path, data, in_fork):
+    """Writes a zlib-compressed file, which ditto does not do on APFS."""
+    write(path, b'')
+    kind = 4 if in_fork else 3
+    header = struct.pack('<4sIQ', b'fpmc', kind, len(data))
+    if in_fork:
+        set_attribute(path, 'com.apple.ResourceFork', compressed_fork(data))
+        set_attribute(path, 'com.apple.decmpfs', header)
+    else:
+        set_attribute(path, 'com.apple.decmpfs', header + zlib.compress(data))
+    os.chflags(path, stat.UF_COMPRESSED)
+    if path.read_bytes() != data:
+        raise RuntimeError(f'macOS does not read back {path.name}')
+
+
+def compressed_fork(data):
+    """A resource fork whose only resource is a table of compressed 64 KiB blocks, followed by the blocks."""
+    blocks = [zlib.compress(data[start:start + 65536]) for start in range(0, len(data), 65536)]
+    table = struct.pack('<I', len(blocks))
+    offset = len(table) + 8 * len(blocks)
+    for block in blocks:
+        table += struct.pack('<II', offset, len(block))
+        offset += len(block)
+    content = table + b''.join(blocks)
+    resource = struct.pack('>I', len(content)) + content
+    resource_map = struct.pack('>24xHHH4sIQI', 28, 50, 0, b'cmpf', 10, 0x0001ffff00000000, 0)
+    header = struct.pack('>4I', 256, 256 + len(resource), len(resource), len(resource_map))
+    return header.ljust(256, b'\0') + resource + resource_map
+
+
 def fill_plain(root):
     plain = root / 'plain'
     write(plain / 'small.txt', b'hello compressed world\n' * 40)
@@ -74,6 +138,14 @@ def fill_plain(root):
     write(plain / (chr(228) * 120), b'long')
     write(plain / 'linked_a', b'hardlinked content')
     os.link(plain / 'linked_a', plain / 'linked_b')
+
+
+def fill_apfs(root):
+    fill_plain(root)
+    write(root / 'plain/bigrsrc', b'has a large resource fork')
+    Path(f'{root}/plain/bigrsrc{RSRC}').write_bytes(random.Random(2).randbytes(200 * 1024))
+    craft_compressed(root / 'comp/attribute.txt', b'hello compressed world\n' * 1000, in_fork=False)
+    craft_compressed(root / 'comp/fork.txt', numbered_lines(), in_fork=True)
 
 
 def fill_hfs(root):
@@ -127,8 +199,8 @@ def hashes(root):
     return dict(sorted(result.items()))
 
 
-def fill_image(image, fill, password=None):
-    with attached(image, password) as root:
+def fill_image(attachment, fill):
+    with attachment as root:
         fill(root)
         expected = hashes(root)
         shutil.rmtree(root / '.fseventsd', ignore_errors=True)
@@ -177,9 +249,15 @@ def main():
         image = FIXTURES / name
         hdiutil('create', '-type', 'SPARSEBUNDLE', '-size', '32m', '-fs', filesystem, '-volname', 'Fixture',
                 '-encryption', encryption, '-imagekey', 'sparse-band-size=2048', image, password=PASSWORD)
-        fill = fill_plain if filesystem == 'APFS' else fill_hfs
-        expected[name] = fill_image(image, fill, PASSWORD)
+        fill = fill_apfs if filesystem == 'APFS' else fill_hfs
+        expected[name] = fill_image(attached(image, PASSWORD), fill)
         check_anonymous(image, PASSWORD)
+
+    image = FIXTURES / 'apfs-encrypted-volume.sparsebundle'
+    hdiutil('create', '-type', 'SPARSEBUNDLE', '-size', '32m', '-fs', 'APFS', '-volname', 'Fixture',
+            '-imagekey', 'sparse-band-size=2048', image)
+    expected[image.name] = fill_image(attached_with_encrypted_volume(image), fill_plain)
+    check_anonymous(image)
 
     image = FIXTURES / 'lzvn.dmg'
     hdiutil('create', '-size', '4m', '-layout', 'NONE', '-fs', 'HFS+', '-volname', 'Fixture', image)
@@ -190,12 +268,12 @@ def main():
             source.write_bytes(numbered_lines())
             compress(source, root / 'repro.txt')
 
-    expected[image.name] = fill_image(image, fill_lzvn)
+    expected[image.name] = fill_image(attached(image), fill_lzvn)
     check_anonymous(image)
 
     image = FIXTURES / 'case-sensitive.dmg'
     hdiutil('create', '-size', '4m', '-layout', 'NONE', '-fs', 'Case-sensitive HFS+', '-volname', 'Fixture', image)
-    expected[image.name] = fill_image(image, fill_case_sensitive)
+    expected[image.name] = fill_image(attached(image), fill_case_sensitive)
     check_anonymous(image)
 
     (FIXTURES / 'expected.json').write_text(json.dumps(expected, indent=2) + '\n')

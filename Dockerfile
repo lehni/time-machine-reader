@@ -12,6 +12,7 @@ RUN git clone https://github.com/0x09/hfsfuse /src/hfsfuse \
 RUN git clone https://github.com/sgan81/apfs-fuse /src/apfs-fuse \
     && cd /src/apfs-fuse \
     && git checkout -q 66b86bd525e8cb90f9012543be89b1f092b75cf3 \
+    && git apply /src/patches/apfs-fuse-xattr-slices.patch \
     && git submodule update --init \
     && cmake -B build \
     && cmake --build build --parallel --target apfs-fuse apfsutil \

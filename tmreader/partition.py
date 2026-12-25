@@ -24,6 +24,11 @@ class Partition:
 
 def find_partition(read) -> Partition:
     """Return the first HFS+ or APFS partition, with `read(offset, length)` reading the image."""
+    # the images Time Machine creates hold an APFS container without a partition table
+    superblock = read(0, 48)
+    if superblock[32:36] == b'NXSB':
+        block_size, block_count = struct.unpack_from('<IQ', superblock, 36)
+        return Partition('apfs', 0, block_size * block_count)
     for sector in SECTOR_SIZES:
         # the header is in the second sector
         header = read(sector, 92)

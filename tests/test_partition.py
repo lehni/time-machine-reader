@@ -36,6 +36,12 @@ def test_skips_other_partitions(sector, type_guid, kind):
     assert find_partition(read) == Partition(kind, 20 * sector, 5 * sector)
 
 
+def test_finds_a_container_without_partition_table():
+    # how Time Machine itself creates its images
+    disk = bytes(32) + struct.pack('<4sIQ', b'NXSB', 4096, 1000) + bytes(8192)
+    assert find_partition(lambda offset, length: disk[offset:offset + length]) == Partition('apfs', 0, 4096 * 1000)
+
+
 @pytest.mark.parametrize('read', [make_disk(512, [EFI_TYPE]), lambda offset, length: bytes(length)])
 def test_raises_without_a_backup_partition(read):
     with pytest.raises(NoPartition):
