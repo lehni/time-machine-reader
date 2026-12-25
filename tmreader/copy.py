@@ -16,7 +16,9 @@ from tmreader.appledouble import pack
 from tmreader.readers import read_apfs_xattr
 from tmreader.walk import Entry
 
+# the folders to write into, and what they can hold
 TEMPORARY_PREFIX = '.tm-reader-'
+TEMPORARY_COPY, TEMPORARY_SIDECAR = 'copy', 'sidecar'
 # what a name can have, so that the `._` of its sidecar still fits
 NAME_LIMIT = 255 - len('._')
 # how the file system stores compression and symlinks, ACLs and HFS+ links, the bookkeeping of
@@ -63,7 +65,7 @@ def copy_entry(entry: Entry, path: Path) -> Path:
 
     sidecar = sidecar_path(path)
     with _keeping_mtime(path.parent), _temporary_folder(path.parent) as temporary:
-        copy = temporary / 'copy'
+        copy, new_sidecar = temporary / TEMPORARY_COPY, temporary / TEMPORARY_SIDECAR
         if stat.S_ISLNK(status.st_mode):
             os.symlink(os.readlink(entry.source), copy)
         elif not is_folder:
@@ -73,8 +75,8 @@ def copy_entry(entry: Entry, path: Path) -> Path:
             os.utime(copy, ns=times, follow_symlinks=False)
         try:
             if metadata is not None:
-                (temporary / 'sidecar').write_bytes(metadata)
-                os.replace(temporary / 'sidecar', sidecar)
+                new_sidecar.write_bytes(metadata)
+                os.replace(new_sidecar, sidecar)
             if not is_folder:
                 os.replace(copy, path)
             elif not path.exists():
@@ -96,16 +98,26 @@ def copy_entry(entry: Entry, path: Path) -> Path:
 
 
 def remove_leftovers(dest: Path, is_output: Callable[[Path], bool]) -> None:
-    """Remove the temporary folders of runs that were killed, but no copy that has such a name."""
+    """Remove the temporary folders of runs that were killed, but no copies in folders with such a name."""
     for section in ('latest', 'deleted'):
         for root in dest.glob(f'*/{section}'):
             for parent, folders, _ in os.walk(root):
                 for name in [name for name in folders if name.startswith(TEMPORARY_PREFIX)]:
                     path = Path(parent, name)
-                    if not is_output(path):
+                    if _is_leftover(path, is_output):
                         folders.remove(name)
                         with _keeping_mtime(path.parent):
                             shutil.rmtree(path)
+
+
+def _is_leftover(folder, is_output):
+    """Whether a folder holds nothing but what `copy_entry()` writes into a temporary one."""
+    if not _is_real_folder(folder) or is_output(folder):
+        return False
+    return all(
+        path.name in (TEMPORARY_COPY, TEMPORARY_SIDECAR) and not _is_real_folder(path) and not is_output(path)
+        for path in folder.iterdir()
+    )
 
 
 def written_paths(entry: Entry, path: Path) -> list[Path]:

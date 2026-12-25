@@ -25,6 +25,9 @@ Then, with no backup running to that bundle:
 
 FUSE needs the device, the capability and the AppArmor option. The container has no network.
 
+**The destination must be outside the bundle.** The tool refuses one inside it, but cannot notice that in Docker, where
+the two are separate mounts.
+
     tm-reader BUNDLE DEST [--exclude PATTERN]... [--password-stdin]
 
 - It asks for the password if the backup needs one. `--password-stdin` reads it from the first line of stdin instead;
@@ -64,7 +67,8 @@ zeros), and the compression of compressed files.
 
 ## What "verified" means
 
-The backup was read twice, both reads agree, and the copy, read back from the destination, matches them.
+The backup was read twice, both reads agree, and the copy, read back from the destination, matches them. The system can
+answer these reads from its cache in memory, so they do not prove what is on the disks.
 
 - Compressed files are also checked by a second decoder. On APFS that one works on the stored data as the first program
   reads it, and for zlib both use the same library.
@@ -81,6 +85,9 @@ has the same kind and size.
 - **Damage to a copy that keeps its size is not detected** by that. Compare with the SHA-256 in the index if in doubt.
 - Nothing is flushed to disk explicitly (**no fsync**). After a power loss, the index can list copies that did not fully
   reach the disk.
+- Each start removes the temporary `.tm-reader-*` folders that a killed run left in the destination.
+- A run that is stopped just while it mounts something may leave that mount behind. In Docker it is gone once the
+  container exits.
 - A destination belongs to one list of backups. Once Time Machine added or removed one, choose a new destination.
 - If the backup changes during a run, the run stops, and what it read since the last check (at most every minute) counts
   as failed.

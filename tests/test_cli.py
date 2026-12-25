@@ -85,6 +85,13 @@ def test_extracts_an_apfs_backup(dest):
     assert digest(big) == '2d0cad3944c0b4bc381588bea61bc178a2c833757e8b467c11a9a298ef17ee82'
 
 
+def test_rerun_that_skips_everything_succeeds(dest):
+    assert run(HFS, dest, password=PASSWORD).returncode == 0
+    result = run(HFS, dest, password=PASSWORD)
+    assert (result.returncode, result.stderr) == (0, '')
+    assert '0 verified, 0 failed, 0 unverified' in result.stdout
+
+
 def test_wrong_password_is_reported(dest):
     assert_not_started(run(HFS, dest, password='wrong'), 'password')
     assert list(dest.iterdir()) == []
@@ -136,22 +143,43 @@ def test_failed_mount_is_one_error(dest):
     assert line.startswith('tm-reader: could not mount')
 
 
-def test_password_is_asked_for_on_a_terminal(dest):
+def run_on_terminal(*args, password):
+    """Run the tool, type the password when asked, and return the exit code and what was printed since."""
     process, terminal = pty.fork()
     if not process:
-        os.execv(sys.executable, [*COMMAND, HFS, dest])
-    output = b''
-    while b'Password' not in output:
-        output += os.read(terminal, 1024)
-    os.write(terminal, f'{PASSWORD}\n'.encode())
+        os.execv(sys.executable, [*COMMAND, *args])
+    prompt = output = b''
+    while b'Password: ' not in prompt:
+        prompt += os.read(terminal, 1024)
+    os.write(terminal, password + b'\n')
     try:
         while data := os.read(terminal, 1024):
             output += data
     except OSError:
         # how Linux reports that the other side is closed
         pass
-    assert os.waitstatus_to_exitcode(os.waitpid(process, 0)[1]) == 0
-    assert PASSWORD.encode() not in output
+    os.close(terminal)
+    return os.waitstatus_to_exitcode(os.waitpid(process, 0)[1]), output.decode().strip()
+
+
+def test_password_is_asked_for_on_a_terminal(dest):
+    code, output = run_on_terminal(HFS, dest, password=PASSWORD.encode())
+    assert code == 0
+    assert PASSWORD not in output
+
+
+def test_typed_password_that_is_not_utf_8_is_one_error(dest):
+    code, output = run_on_terminal(HFS, dest, password=b'secret\xff')
+    assert code == 2
+    line, = output.splitlines()
+    # without the cause, which would show a part of the password
+    assert line.startswith('tm-reader: ') and 'not valid UTF-8' in line and '0xff' not in line
+
+
+def test_path_that_cannot_be_resolved_is_reported(tmp_path, dest):
+    loop = tmp_path / 'loop'
+    loop.symlink_to(loop)
+    assert_not_started(run(loop, dest), 'loop')
 
 
 def test_failed_entry_is_listed_and_fails_the_run(dest):

@@ -28,6 +28,9 @@ def main(argv: list[str] | None = None) -> int:
     # otherwise it would end the program without unmounting
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
+        if args.dest.resolve().is_relative_to(args.bundle.resolve()):
+            _print_error('tm-reader: DEST is inside BUNDLE, which must not be written to')
+            return 2
         if args.password_stdin:
             return _run(args, sys.stdin.readline().rstrip('\r\n'))
         try:
@@ -35,7 +38,7 @@ def main(argv: list[str] | None = None) -> int:
         except WrongPassword as error:
             if not sys.stdin.isatty():
                 raise WrongPassword('the backup needs a password, use a terminal or --password-stdin') from error
-        return _run(args, getpass())
+        return _run(args, _ask_password())
     except (KeyboardInterrupt, EOFError):
         _print_error('tm-reader: interrupted, the same command continues')
         return 130
@@ -58,10 +61,15 @@ def _parse(argv):
         help='skip the paths in a volume that match, such as "Users/*/Library"; can be repeated',
     )
     parser.add_argument('--password-stdin', action='store_true', help='read the password from the first line of stdin')
-    args = parser.parse_args(argv)
-    if args.dest.resolve().is_relative_to(args.bundle.resolve()):
-        parser.error('DEST is inside BUNDLE, which must not be written to')
-    return args
+    return parser.parse_args(argv)
+
+
+def _ask_password():
+    try:
+        return getpass()
+    except UnicodeDecodeError:
+        # its message would show a part of the password
+        raise WrongPassword('the typed password is not valid UTF-8, use --password-stdin for it') from None
 
 
 def _run(args, password):

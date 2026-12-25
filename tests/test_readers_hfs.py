@@ -9,7 +9,7 @@ import pytest
 from damaged_bundle import DamagedBundle, raises_io_error, served_bundle
 from tmreader.image import serve
 from tmreader.partition import find_partition
-from tmreader.readers import NotTimeMachine, hfs_snapshot_ids, hfs_snapshots
+from tmreader.readers import NotTimeMachine, hfs_snapshot_ids, hfs_snapshots, mount_hfs
 from tmreader.unlock import Bundle
 
 FIXTURES = Path(__file__).parent / 'fixtures'
@@ -141,6 +141,18 @@ def test_case_sensitive_volume():
 def test_volume_without_backups_is_rejected(read):
     with pytest.raises(NotTimeMachine):
         read(FIXTURES / 'lzvn.dmg')
+
+
+@pytest.mark.parametrize('read', [lambda image: next(hfs_snapshots(image)), hfs_snapshot_ids])
+def test_volume_without_a_complete_snapshot_is_rejected(tmp_path, read):
+    # its only snapshot gets a name of the same length that marks it as incomplete
+    data = (FIXTURES / 'case-sensitive.dmg').read_bytes()
+    image = tmp_path / 'image'
+    image.write_bytes(data.replace(OLDER.encode('utf-16-be'), '123456.inProgress'.encode('utf-16-be')))
+    with mount_hfs(image) as root:
+        assert [folder.name for folder in (root / 'Backups.backupdb/Host').iterdir()] == ['123456.inProgress']
+    with pytest.raises(NotTimeMachine, match='complete'):
+        read(image)
 
 
 def test_mount_is_gone_after_the_last_snapshot():

@@ -89,6 +89,8 @@ def _snapshot_folders(root):
         for folder in machine.iterdir()
         if folder.is_dir() and folder.name != 'Latest' and not folder.name.endswith('.inProgress')
     ]
+    if not folders:
+        raise NotTimeMachine('the volume has no complete Time Machine snapshot')
     return sorted(folders, key=lambda folder: (folder.name, folder.parent.name), reverse=True)
 
 

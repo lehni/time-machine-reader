@@ -102,6 +102,37 @@ def test_copy_that_is_named_like_a_leftover_stays(dest):
     assert folder.exists()
 
 
+@pytest.mark.parametrize('name, is_verified', [
+    ('gone.txt', True),
+    # what a leftover holds too
+    ('copy', True),
+    ('copy/gone.txt', True),
+    ('gone.txt', False),
+])
+def test_copies_in_a_folder_named_like_a_leftover_stay(dest, name, is_verified):
+    list(extract(BUNDLE, dest, PASSWORD))
+    # not an entry itself, as the newest snapshot still holds the folder
+    path = dest / 'Host/deleted/HD/.tm-reader-abc' / name
+    path.parent.mkdir(parents=True)
+    shutil.copy(dest / 'Host/deleted/HD/gone.txt', path)
+    if is_verified:
+        record = next(record for record in records(dest) if record['original'] == 'HD/gone.txt')
+        record.update(original=f'HD/.tm-reader-abc/{name}', output=str(path.relative_to(dest)))
+        with open(dest / 'index.jsonl', 'a') as file:
+            file.write(json.dumps(record) + '\n')
+    list(extract(BUNDLE, dest, PASSWORD))
+    assert digest(path) == EXPECTED[GONE]
+
+
+def test_symlink_named_like_a_leftover_stays(tmp_path, dest):
+    list(extract(BUNDLE, dest, PASSWORD))
+    link = dest / 'Host/latest/HD/.tm-reader-abc'
+    (tmp_path / 'target').mkdir()
+    link.symlink_to(tmp_path / 'target')
+    assert list(extract(BUNDLE, dest, PASSWORD)) == []
+    assert link.is_symlink()
+
+
 def test_excluded_paths_are_not_extracted(dest):
     assert [entry.relpath for entry, _ in extract(BUNDLE, dest, PASSWORD, ['dir'])] == ['gone.txt']
 
