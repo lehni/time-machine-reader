@@ -5,7 +5,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY patches /src/patches
 RUN git clone https://github.com/0x09/hfsfuse /src/hfsfuse \
     && cd /src/hfsfuse \
-    && git checkout -q ae940a2a7ff4d50a8371eaabca80600ace2a4b9e \
+    && git checkout -q ce2a8b2af544ab5ab06f77614f059cc5a58393d0 \
     && git apply /src/patches/hfsfuse-lzvn-slack.patch \
     && make install PREFIX=/usr/local
 

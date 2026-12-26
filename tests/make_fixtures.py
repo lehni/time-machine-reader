@@ -339,6 +339,9 @@ def main():
             source = Path(folder, 'repro.txt')
             source.write_bytes(numbered_lines())
             compress(source, root / 'repro.txt')
+        # a length at which LZVN output is wrong with no or little room to spare, in the attribute and in the fork
+        for name, kind in (('inline.txt', 7), ('fork.txt', 8)):
+            craft_compressed(root / name, numbered_lines()[:2038], kind)
 
     expected[image.name] = fill_image(attached(image), fill_lzvn)
     check_anonymous(image)
