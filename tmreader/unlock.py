@@ -1,7 +1,6 @@
 """Read the disk image inside a sparsebundle, decrypting it if needed."""
 
 import hashlib
-import hmac
 import os
 import plistlib
 import struct
@@ -65,7 +64,11 @@ class Bundle:
             if kind == PASSWORD_BLOB:
                 keys = _unwrap_keys(token[offset:offset + size], password, key_bits // 8)
                 if keys:
-                    aes_key, self._mac_key = keys
+                    aes_key, mac_key = keys
+                    # HMAC-SHA1 with the two key blocks hashed only once, as the IV of every
+                    # block needs it: hmac.digest() takes over twice as long on a NAS
+                    mac_key = mac_key.ljust(64, b'\0')
+                    self._inner, self._outer = (hashlib.sha1(bytes(b ^ pad for b in mac_key)) for pad in (0x36, 0x5c))
                     self._cipher = AES.new(aes_key, AES.MODE_ECB)
                     return
         raise WrongPassword('the password does not unlock this bundle, or its key has an unsupported format')
@@ -105,12 +108,14 @@ class Bundle:
         # CBC decryption of all blocks at once: ECB, then XOR with the preceding
         # ciphertext, which at the start of each block is that block's IV
         size = self._block_size
-        previous = b''.join(
-            hmac.digest(self._mac_key, struct.pack('>I', first_block + i), 'sha1')[:16]
-            + data[i * size:(i + 1) * size - 16]
-            for i in range(len(data) // size)
-        )
-        return strxor(self._cipher.decrypt(data), previous)
+        previous = []
+        for i in range(len(data) // size):
+            inner = self._inner.copy()
+            inner.update(struct.pack('>I', first_block + i))
+            outer = self._outer.copy()
+            outer.update(inner.digest())
+            previous += outer.digest()[:16], data[i * size:(i + 1) * size - 16]
+        return strxor(self._cipher.decrypt(data), b''.join(previous))
 
 
 def _unwrap_keys(blob, password, key_size):
