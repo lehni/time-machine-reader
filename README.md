@@ -110,7 +110,7 @@ has the same kind and size, and its `._name` file is still there.
 
 The tool decrypts the bundle and serves the partition in it as a read-only file through FUSE.
 [hfsfuse](https://github.com/0x09/hfsfuse) or [apfs-fuse](https://github.com/sgan81/apfs-fuse) mounts that, both built
-from pinned commits with the fixes in `patches/`. libfshfs and libfmos are the second readers.
+from pinned commits, apfs-fuse with the fix in `patches/`. libfshfs and libfmos are the second readers.
 
 ## Tests
 
@@ -122,6 +122,6 @@ repository. Without it they are skipped, and `./test.sh` does not cover the extr
 ## License
 
 MIT, see [LICENSE](LICENSE), except for `patches/apfs-fuse-xattr-slices.patch`: it changes apfs-fuse, and is under the
-license of that, GPL-2.0-or-later. The files that the hfsfuse patch changes are MIT too.
+license of that, GPL-2.0-or-later.
 
 The Docker image also contains hfsfuse, apfs-fuse and libraries, which have their own licenses.
