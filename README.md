@@ -5,9 +5,10 @@ APFS backups, encrypted or not, checks every copy against the backup, and never 
 
 ## Status
 
-Tested in a Linux container (arm64), with generated images and one real APFS backup of a virtual machine.
+Tested in a Linux container (arm64) and on a Synology NAS (x86_64, DSM kernel 4.4), with generated images and one real
+APFS backup of a virtual machine.
 
-**Not tested:** Synology DSM, x86_64, and HFS+ backups made by Time Machine itself.
+**Not tested:** HFS+ backups made by Time Machine itself.
 
 ## Run
 
