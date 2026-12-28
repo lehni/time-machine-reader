@@ -10,6 +10,8 @@ APFS backup of a virtual machine.
 
 **Not tested:** HFS+ backups made by Time Machine itself.
 
+This is early software: no extraction of a large real backup has run to the end yet.
+
 ## Run
 
 Build the image once:
